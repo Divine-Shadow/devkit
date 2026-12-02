@@ -28,6 +28,7 @@ import (
 	poolcfg "devkit/cli/devctl/internal/config"
 	"devkit/cli/devctl/internal/devkitpaths"
 	"devkit/cli/devctl/internal/execx"
+	"devkit/cli/devctl/internal/fleetdiag"
 	"devkit/cli/devctl/internal/gitauthority"
 	"devkit/cli/devctl/internal/layout"
 	"devkit/cli/devctl/internal/netutil"
@@ -395,6 +396,7 @@ func usage() {
 Usage: devctl -p <project> [--profile <profiles>] <command> [args]
 
 Commands:
+  fleet-diagnostics [--once|--watch]         (configured fleet view; no project required)
   up, down, restart, status [--ready], logs   (native for overlays with runtime.flake)
   broker start|status|stop [--socket PATH] [--allow-image IMAGE] [--format text|json]
   scale N [--repo REPO] [--broker-socket PATH] [--runtime-only|--repo-readiness] [--skip-ready]
@@ -460,6 +462,9 @@ Environment:
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "fleet-diagnostics" {
+		os.Exit(fleetdiag.Main(context.Background(), os.Args[2:], os.Stdout, os.Stderr, stdoutIsTTY()))
+	}
 	var project string
 	var profile string
 	var dryRun bool
