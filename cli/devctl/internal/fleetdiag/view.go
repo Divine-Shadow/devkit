@@ -1,0 +1,199 @@
+// Package fleetdiag builds an observational fleet view. It never grants capacity.
+package fleetdiag
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"sync"
+	"time"
+)
+
+type Station struct {
+	Name     string `json:"name"`
+	Host     string `json:"worker_tail_ip"`
+	User     string `json:"worker_user"`
+	Hostname string `json:"expected_hostname"`
+	Identity string `json:"ssh_identity"`
+	Alias    string `json:"worker_alias"`
+}
+
+type Reading struct {
+	State     string     `json:"state"`
+	Source    string     `json:"source,omitempty"`
+	SampledAt *time.Time `json:"sampledAt,omitempty"`
+	Detail    string     `json:"detail,omitempty"`
+	Value     any        `json:"value,omitempty"`
+}
+
+type Row struct {
+	Name         string  `json:"name"`
+	Reachability Reading `json:"reachability"`
+	Availability Reading `json:"availability"`
+	Memory       Reading `json:"memory"`
+	Disk         Reading `json:"disk"`
+	Assignments  Reading `json:"assignments"`
+	Activity     Reading `json:"activity"`
+}
+
+type View struct {
+	RefreshedAt time.Time `json:"refreshedAt"`
+	Complete    bool      `json:"complete"`
+	Stations    []Row     `json:"stations"`
+}
+
+func Unknown(detail string) Reading { return Reading{State: "unknown", Detail: detail} }
+
+func emptyRow(name string) Row {
+	row := Row{Name: name, Reachability: Unknown("awaiting sample"),
+		Availability: Unknown("no maintained placement-availability producer bound"),
+		Memory:       Unknown("awaiting sample"), Disk: Unknown("awaiting sample"),
+		Assignments: Unknown("no aggregate Beads station-assignment contract supplied"),
+		Activity:    Unknown("App thread status has no supplied station mapping or CLI adapter")}
+	row.Reachability.Source = "SSH hostname-bound Linux observation"
+	row.Memory.Source = "Linux /proc/meminfo and /proc/pressure/memory"
+	row.Disk.Source = "Linux df -Pk /"
+	return row
+}
+
+// LoadInventory consumes the existing Management inventory v1, including unresolved
+// controllers. Historical route/state/last_seen annotations are not live readings.
+func LoadInventory(r io.Reader) ([]Station, error) {
+	var wire struct {
+		Version     int       `json:"version"`
+		Stations    []Station `json:"stations"`
+		Controllers map[string]struct {
+			Host  string `json:"tailscale_ip"`
+			User  string `json:"ssh_user"`
+			Alias string `json:"worker_alias"`
+		} `json:"controllers"`
+	}
+	d := json.NewDecoder(io.LimitReader(r, 2<<20))
+	if err := d.Decode(&wire); err != nil {
+		return nil, err
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("inventory must contain one JSON value")
+	}
+	if wire.Version != 1 {
+		return nil, fmt.Errorf("inventory version 1 required")
+	}
+	stations := wire.Stations
+	for name, c := range wire.Controllers {
+		stations = append(stations, Station{Name: name, Host: c.Host, User: c.User, Alias: c.Alias})
+	}
+	if len(stations) == 0 || len(stations) > 128 {
+		return nil, fmt.Errorf("inventory needs 1..128 stations/controllers")
+	}
+	seen := map[string]bool{}
+	for _, s := range stations {
+		if !safeName(s.Name) || seen[s.Name] {
+			return nil, fmt.Errorf("invalid or duplicate station name")
+		}
+		seen[s.Name] = true
+	}
+	sort.Slice(stations, func(i, j int) bool { return stations[i].Name < stations[j].Name })
+	return stations, nil
+}
+
+func safeName(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+type Collector func(context.Context, Station) Row
+
+// Collect emits an initial full view, then a full view on each completed station.
+// Slow stations cannot delay fast results. All workers share the enclosing deadline;
+// adapters must settle their subprocesses when that context is cancelled.
+func Collect(ctx context.Context, stations []Station, fetch Collector, now func() time.Time, emit func(View) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rows := make([]Row, len(stations))
+	for i, s := range stations {
+		rows[i] = emptyRow(s.Name)
+	}
+	publish := func(complete bool) error {
+		return emit(View{RefreshedAt: now().UTC(), Complete: complete, Stations: append([]Row(nil), rows...)})
+	}
+	if err := publish(false); err != nil {
+		return err
+	}
+	type result struct {
+		index int
+		row   Row
+	}
+	answers := make(chan result, len(stations))
+	jobs := make(chan int)
+	workers := len(stations)
+	if workers > 8 {
+		workers = 8
+	}
+	var settled sync.WaitGroup
+	settled.Add(workers)
+	defer func() { cancel(); settled.Wait() }()
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer settled.Done()
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				row := fetch(ctx, stations[i])
+				row.Name = stations[i].Name
+				answers <- result{i, row}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for i := range stations {
+			select {
+			case jobs <- i:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	for left := len(stations); left > 0; {
+		select {
+		case a := <-answers:
+			rows[a.index] = a.row
+			left--
+			if left == 0 {
+				cancel()
+				settled.Wait()
+			}
+			if err := publish(left == 0); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			cancel()
+			settled.Wait()
+			for len(answers) > 0 {
+				a := <-answers
+				rows[a.index] = a.row
+			}
+			for i := range rows {
+				if rows[i].Reachability.Detail == "awaiting sample" {
+					rows[i].Reachability.Detail = "collection deadline or cancellation"
+				}
+			}
+			if err := publish(true); err != nil {
+				return err
+			}
+			return ctx.Err()
+		}
+	}
+	return nil
+}

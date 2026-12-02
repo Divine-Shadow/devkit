@@ -1,0 +1,75 @@
+# Scheduler fleet diagnostics
+
+After normal Devkit packaging, run `kit/scripts/devkit fleet-diagnostics`.
+No station arguments or per-station polling are needed. In a terminal it refreshes
+automatically; Ctrl-C cancels and settles collection. Redirected output is a finite
+JSONL stream of full fleet frames, beginning immediately with unknown readings and
+updating as stations respond. Use `--watch` for continuous JSONL, or `--once` for a
+single collection in a terminal. A slow station does not hold back other results.
+
+Configure the existing inventory once in
+`$XDG_CONFIG_HOME/devkit/fleet-diagnostics.json` (normally
+`~/.config/devkit/fleet-diagnostics.json`):
+
+```json
+{
+  "inventoryPath": "/absolute/path/to/maintained/fleet-inventory.json",
+  "stationKnownHostsPath": "/absolute/path/to/already-enrolled/station-known-hosts",
+  "refreshSeconds": 15,
+  "timeoutSeconds": 5,
+  "staleSeconds": 60
+}
+```
+
+The inventory is Management's existing version1 `stations` and `controllers`
+document. Historical `state`, route notes and last-seen annotations never become
+live measurements. Every configured row remains visible, including unresolved
+controllers. Supply the maintained local inventory path; the Windows resource
+snapshot used during discovery is not a portable package default.
+
+Linux collection uses each station's `worker_tail_ip`, `worker_user`,
+`expected_hostname`, and `ssh_identity`. Missing routes are unknown. SSH uses the
+package's existing executable and the configured enrolled station known-host file, batch authentication,
+strict host-key verification and no forwarding. Inventory fingerprints do not
+enroll keys. `stationKnownHostsPath` defaults to the user's existing
+`~/.ssh/known_hosts`; it must already contain the station IP's enrolled record.
+The package's GitHub Git known-host file is not station trust. OpenSSH's bounded
+read-only `ssh-keygen -F` lookup checks the configured file before attempting a
+connection, including hashed entries. Missing station trust reports unknown and
+never triggers enrollment or a network key scan. An unpackaged source build
+without the packaged SSH executable reports unknown;
+it does not fall back to ambient SSH or acquire credentials. No mode change,
+readiness/preparation, WSL wake, restart or repair runs during observation.
+Paths with spaces are quoted for OpenSSH's configuration parser. Control characters
+and OpenSSH expansion tokens (`%` and `$`) are rejected so preflight and connection
+use the same literal file.
+
+Successful hostname-bound reads expose `/proc/meminfo` counters in bytes,
+`/proc/pressure/memory` some/avg10 when available, and root filesystem capacity
+from `df -Pk /`. These are Linux/guest readings, not physical Windows host headroom
+or a complete placement allowance. No Windows CIM or Incus collector is bound yet;
+the view must not imply that Linux-only figures cover those layers. Swap remains
+separate from available RAM. Memory/disk counters do not decide availability.
+
+Each reading has its own state, source `sampledAt`, and value or reason. Source
+time is distinct from frame `refreshedAt`. Old samples are stale; future timestamps,
+foreign hostnames and malformed counters are unknown. SSH failure is unreachable
+for this observation, and can mean route, trust, authentication or timeout failure.
+It is never proof that a job ended. Missing pressure is a null/omitted pressure
+field, not zero. Missing memory does not hide a valid disk reading.
+
+Beads assignments, live agent turn activity and business placement availability
+are independent fields. The current supplied interfaces have no universal station
+assignment feed, generic local Go bridge to Codex App status, or cross-provider live
+turn endpoint. These fields explicitly report unknown with their unsupported-source
+reason. Per-ticket Beads state, old owner files, Incus labels, process survival and
+pool eligibility are not substitutes. No private sessions, SQLite, auth files or
+control tokens are read or displayed. This first collector does not claim complete
+business-assignment/activity coverage; those adapters require their actual public
+producer contracts.
+
+Collection runs at most eight station readers at a time. Each SSH read has a
+deadline, bounded output and managed process-group cleanup. Refresh cycles do not
+overlap. Nonterminal callers should consume each full frame rather than concatenate
+rows from different frames. `complete` means the collection cycle settled, including
+explicit unavailable readings; it does not mean every reading succeeded.
