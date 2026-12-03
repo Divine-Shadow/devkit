@@ -33,6 +33,11 @@ package's existing executable and the configured enrolled station known-host fil
 strict host-key verification and no forwarding. Inventory fingerprints do not
 enroll keys. `stationKnownHostsPath` defaults to the user's existing
 `~/.ssh/known_hosts`; it must already contain the station IP's enrolled record.
+An optional explicit inventory `host_key_alias` selects an already enrolled alias
+instead. Both the local lookup and SSH use that same alias; `worker_alias` is not
+interpreted as host trust. Endpoint changes still belong to the inventory owner
+and require normal identity verification. The view reports the selected alias
+alongside the configured endpoint.
 The package's GitHub Git known-host file is not station trust. OpenSSH's bounded
 read-only `ssh-keygen -F` lookup checks the configured file before attempting a
 connection, including hashed entries. Missing station trust reports unknown and
@@ -53,9 +58,37 @@ separate from available RAM. Memory/disk counters do not decide availability.
 
 The view separates `hostObservation`, `wslObservation`, and `configuredSsh`.
 Host and WSL observations remain unknown unless supplied by maintained independent
-adapters; this collector currently binds neither. Even a verified Linux sample
+adapters. The optional four-station Windows adapter uses the existing fleet-mode
+configuration and fixed `agent status` producer. Configure an absolute
+`fleetModeConfigPath` and an explicit `fleetModeStations` mapping, for example:
+
+```json
+{
+  "fleetModeConfigPath": "/absolute/path/to/fleet-mode/stations.json",
+  "fleetModeStations": {
+    "derpinator": "Derp",
+    "drtalos": "Talos",
+    "davidlich": "Lich",
+    "spacequeen": "Queen"
+  }
+}
+```
+
+Add these optional keys to the diagnostics configuration after installing the
+supporting binary. The existing producer config supplies its independently
+enrolled Windows endpoints, expected hostnames, identities and known-host file.
+No station-name heuristic or inventory fingerprint creates a trust binding.
+Only explicitly mapped rows receive Windows status reads; unmapped rows remain
+unknown. A verified hostname-bound response proves `hostObservation=responding`.
+A successful `wslOff=true` observation proves `wslObservation=off`; false proves
+`present` (an HCS WSL system or vmmemWSL exists), without proving distro readiness
+or compute availability. A domain error leaves WSL unknown, even when the valid
+response confirms the host. Stored mode intent is never used as observed state.
+The adapter never invokes `vr`, restoration, preparation or a mode change.
+
+Even a verified Linux sample
 does not manufacture a physical-host or WSL-mode observation. For example, a host
-can be confirmed responding and WSL running while the configured Linux SSH route
+can be confirmed responding with WSL present while the configured Linux SSH route
 times out. That is a failed configured probe, not evidence that the host or WSL
 is off. Historical inventory notes and forwarded discoveries never become live
 host/WSL values.
@@ -95,7 +128,9 @@ control tokens are read or displayed. This first collector does not claim comple
 business-assignment/activity coverage; those adapters require their actual public
 producer contracts.
 
-Collection runs at most eight station readers at a time. Each SSH read has a
+Collection runs at most eight station readers at a time. A mapped reader runs
+its Windows and Linux probes concurrently, at most sixteen bounded SSH processes
+overall; it joins both before settlement. Each SSH read has a
 deadline, bounded output and managed process-group cleanup. Refresh cycles do not
 overlap. Nonterminal callers should consume each full frame rather than concatenate
 rows from different frames. `complete` means the collection cycle settled, including
