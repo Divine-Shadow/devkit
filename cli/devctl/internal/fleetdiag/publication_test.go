@@ -128,8 +128,8 @@ func TestPublicationSourceFailuresAndTimesAreIndependent(t *testing.T) {
 	v = publicationFixture(t)
 	fixtureEntry(v, "placements")["observedAt"] = "2026-12-03T11:00:00Z"
 	row = applyFixture(t, v)
-	if row.Assignments.State != "stale" || row.Activity.State != "stale" || row.Availability.State != "current" {
-		t.Fatal("stale binding became fresh or erased independent fit")
+	if row.Assignments.State != "current" || row.Activity.State != "current" || row.Availability.State != "current" || row.Assignments.SampledAt.Format(time.RFC3339) != "2026-12-03T11:00:00Z" || row.Assignments.VerifiedAt == nil {
+		t.Fatal("durable decision expired or its original time was rewritten")
 	}
 	v = publicationFixture(t)
 	fixtureEntry(v, "activities")["observedAt"] = "2026-12-04T00:00:00Z"
@@ -159,6 +159,43 @@ func TestPreparedPublicationExpiresFromRetainedSourceTime(t *testing.T) {
 	old := p.apply(emptyRow("fixture-node"), fixtureNow().Add(2*time.Minute), time.Minute)
 	if fresh.Assignments.State != "current" || old.Assignments.State != "stale" || old.Activity.State != "stale" || old.Availability.State != "stale" || !fresh.Assignments.SampledAt.Equal(*old.Assignments.SampledAt) {
 		t.Fatal("cached render renewed source time instead of expiring it")
+	}
+}
+
+func TestFreshActivityAndFitAreIndependentOfExpiredIdentities(t *testing.T) {
+	v := publicationFixture(t)
+	delete(fixtureEntry(v, "placements")["activityTarget"].(map[string]any), "turnId")
+	for _, field := range []string{"activities", "availability"} {
+		old := fixtureEntry(v, field)
+		raw, _ := json.Marshal(old)
+		var fresh map[string]any
+		json.Unmarshal(raw, &fresh)
+		old["observedAt"] = "2026-12-03T11:00:00Z"
+		if field == "activities" {
+			fresh["turnId"] = "fresh-turn"
+		} else {
+			fresh["workload"] = "fresh-workload"
+			fresh["scope"] = "fresh-demand"
+		}
+		v[field] = append(v[field].([]any), fresh)
+	}
+	data, _ := json.Marshal(v)
+	p, err := parsePublication(data, fixtureNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := p.apply(emptyRow("fixture-node"), fixtureNow(), time.Minute)
+	if row.Activity.State != "current" || row.Availability.State != "current" {
+		t.Fatal("expired identity poisoned fresh observation")
+	}
+	activity := row.Activity.Value.(ActivitySet)
+	fit := row.Availability.Value.(FitSet)
+	if len(activity.Observations) != 1 || activity.Observations[0].TurnID != "fresh-turn" || len(activity.StaleObservations) != 1 || len(fit.Observations) != 1 || fit.Observations[0].Workload != "fresh-workload" || len(fit.StaleObservations) != 1 {
+		t.Fatal("fresh and historical evidence not separated")
+	}
+	later := p.apply(emptyRow("fixture-node"), fixtureNow().Add(2*time.Minute), time.Minute)
+	if later.Activity.State != "stale" || later.Availability.State != "stale" || len(later.Activity.Value.(ActivitySet).Observations) != 0 || len(later.Activity.Value.(ActivitySet).StaleObservations) != 2 {
+		t.Fatal("cached source-time boundary failed to expire current subset")
 	}
 }
 

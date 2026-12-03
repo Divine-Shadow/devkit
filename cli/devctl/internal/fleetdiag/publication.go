@@ -81,12 +81,16 @@ type AssignmentSet struct {
 	Placements []PublishedPlacement `json:"placements"`
 }
 type ActivitySet struct {
-	Coverage     string              `json:"coverage"`
-	Observations []PublishedActivity `json:"observations"`
+	Coverage          string              `json:"coverage"`
+	Observations      []PublishedActivity `json:"observations"`
+	StaleObservations []PublishedActivity `json:"staleObservations,omitempty"`
+	times             []time.Time
 }
 type FitSet struct {
-	Coverage     string         `json:"coverage"`
-	Observations []PublishedFit `json:"observations"`
+	Coverage          string         `json:"coverage"`
+	Observations      []PublishedFit `json:"observations"`
+	StaleObservations []PublishedFit `json:"staleObservations,omitempty"`
+	times             []time.Time
 }
 
 type publication struct {
@@ -131,6 +135,38 @@ func (a AllocationIdentity) valid() bool {
 }
 func (a ActivityTarget) valid() bool {
 	return (a.Provider == "app" || a.Provider == "native") && boundedText(a.Target) && boundedText(a.ThreadID) && boundedText(a.ReadBindingRef) && (a.TurnID == "" || boundedText(a.TurnID))
+}
+func (v PublishedPlacement) valid(now time.Time) bool {
+	if !v.AllocationIdentity.valid() || !boundedText(v.OwnerThreadID) || !boundedText(v.ReceiptRef) || len(v.TicketIDs) == 0 || len(v.TicketIDs) > 64 {
+		return false
+	}
+	for _, id := range v.TicketIDs {
+		if !safeName(id) {
+			return false
+		}
+	}
+	_, ok := sourceTime(v.ObservedAt, now)
+	return ok
+}
+func (a PublishedActivity) valid(now time.Time) bool {
+	if !a.AllocationIdentity.valid() || !a.ActivityTarget.valid() {
+		return false
+	}
+	validStatus := a.Kind == "turn" && a.TurnID != "" && (a.Status == "inProgress" || a.Status == "completed" || a.Status == "failed" || a.Status == "interrupted") || a.Kind == "thread" && a.TurnID == "" && (a.Status == "active" || a.Status == "idle")
+	_, ok := sourceTime(a.ObservedAt, now)
+	return validStatus && ok
+}
+func (a PublishedActivity) observationKey() string {
+	b, _ := json.Marshal([]string{a.key(), a.Provider, a.Target, a.ThreadID, a.TurnID, a.ReadBindingRef, a.Kind})
+	return string(b)
+}
+func (f PublishedFit) valid(now time.Time) bool {
+	_, ok := sourceTime(f.ObservedAt, now)
+	return ok && f.WorkerIdentity.valid() && boundedText(f.Workload) && boundedText(f.Scope) && boundedText(f.ReceiptRef) && (f.Fit == "fits" || f.Fit == "does_not_fit")
+}
+func (f PublishedFit) observationKey() string {
+	b, _ := json.Marshal([]any{f.WorkerIdentity, f.Workload, f.Scope})
+	return string(b)
 }
 func sourceTime(value string, now time.Time) (time.Time, bool) {
 	t, err := time.Parse(time.RFC3339Nano, value)
@@ -187,13 +223,27 @@ func publicationReadFile(path string, stdout io.Writer) int {
 	return 0
 }
 func readPublication(ctx context.Context, path string) (*publication, error) {
+	data, err := readRegularBytes(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return parsePublication(data, time.Now())
+}
+func readRegularBytes(ctx context.Context, path string) ([]byte, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("publication self-reader unavailable")
 	}
-	return readPublicationCommand(ctx, exec.Command(executable, publicationReadArgument, path))
+	return readRegularBytesCommand(ctx, exec.Command(executable, publicationReadArgument, path))
 }
 func readPublicationCommand(parent context.Context, cmd *exec.Cmd) (*publication, error) {
+	data, err := readRegularBytesCommand(parent, cmd)
+	if err != nil {
+		return nil, err
+	}
+	return parsePublication(data, time.Now())
+}
+func readRegularBytesCommand(parent context.Context, cmd *exec.Cmd) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	stdout := &probeOutput{limit: publicationLimit, cancel: cancel}
@@ -206,11 +256,12 @@ func readPublicationCommand(parent context.Context, cmd *exec.Cmd) (*publication
 	if result.Err != nil || result.Code != 0 || ctx.Err() != nil || stdout.overflow || stderr.overflow {
 		return nil, fmt.Errorf("observation publication read unavailable, cancelled or exceeded bounds")
 	}
-	return parsePublication(stdout.data, time.Now())
+	return stdout.data, nil
 }
 
 type publicationSource struct {
 	read       func(context.Context) (*publication, error)
+	run        func(context.Context, func(*publication, error)) error
 	staleAfter time.Duration
 }
 
@@ -291,19 +342,7 @@ func parsePublication(data []byte, now time.Time) (*publication, error) {
 	}
 	duplicate := map[string]bool{}
 	for _, v := range placements {
-		if !v.AllocationIdentity.valid() || !boundedText(v.OwnerThreadID) || !boundedText(v.ReceiptRef) || len(v.TicketIDs) == 0 || len(v.TicketIDs) > 64 {
-			continue
-		}
-		valid := true
-		for _, id := range v.TicketIDs {
-			if !safeName(id) {
-				valid = false
-			}
-		}
-		if !valid {
-			continue
-		}
-		if _, ok := sourceTime(v.ObservedAt, now); !ok {
+		if !v.valid(now) {
 			continue
 		}
 		key := v.key()
@@ -336,7 +375,7 @@ func (p *publication) workerTimes(w WorkerIdentity, now time.Time) ([]time.Time,
 	if !ok {
 		return nil, false
 	}
-	return []time.Time{p.generated, observed}, true
+	return []time.Time{observed}, true
 }
 func (p *publication) placementTimes(a AllocationIdentity, now time.Time) (PublishedPlacement, []time.Time, bool) {
 	key := a.key()
@@ -348,8 +387,9 @@ func (p *publication) placementTimes(a AllocationIdentity, now time.Time) (Publi
 	if !ok {
 		return v, nil, false
 	}
-	observed, ok := sourceTime(v.ObservedAt, now)
-	return v, append(times, observed), ok
+	// A current Scheduler placement is durable until exact withdrawal or an
+	// actual conflicting incarnation. Its decision time is provenance, not a TTL.
+	return v, times, true
 }
 func observationReading(source string, value any, times []time.Time, now time.Time, staleAfter time.Duration) Reading {
 	oldest := times[0]
@@ -385,11 +425,16 @@ func (p *publication) prepareIndex(now time.Time) {
 	activityKeys := make([]string, len(p.activities))
 	activityCounts := map[string]int{}
 	for i, a := range p.activities {
-		b, _ := json.Marshal([]string{a.key(), a.Provider, a.Target, a.ThreadID, a.TurnID, a.ReadBindingRef, a.Kind})
-		activityKeys[i] = string(b)
+		if !a.valid(now) {
+			continue
+		}
+		activityKeys[i] = a.observationKey()
 		activityCounts[activityKeys[i]]++
 	}
 	for i, a := range p.activities {
+		if !a.valid(now) {
+			continue
+		}
 		if activityCounts[activityKeys[i]] == 1 {
 			p.stationActivities[a.Station] = append(p.stationActivities[a.Station], a)
 		}
@@ -397,11 +442,16 @@ func (p *publication) prepareIndex(now time.Time) {
 	fitKeys := make([]string, len(p.fits))
 	fitCounts := map[string]int{}
 	for i, f := range p.fits {
-		b, _ := json.Marshal([]any{f.WorkerIdentity, f.Workload, f.Scope})
-		fitKeys[i] = string(b)
+		if !f.valid(now) {
+			continue
+		}
+		fitKeys[i] = f.observationKey()
 		fitCounts[fitKeys[i]]++
 	}
 	for i, f := range p.fits {
+		if !f.valid(now) {
+			continue
+		}
 		if fitCounts[fitKeys[i]] == 1 {
 			p.stationFits[f.Station] = append(p.stationFits[f.Station], f)
 		}
@@ -421,6 +471,7 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 	row.Availability = Unknown("scoped fit not covered by Scheduler publication")
 	assignments := []PublishedPlacement{}
 	assignmentTimes := []time.Time{}
+	decisionTimes := []time.Time{}
 	activities := []PublishedActivity{}
 	activityTimes := []time.Time{}
 	fits := []PublishedFit{}
@@ -432,9 +483,11 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 		}
 		assignments = append(assignments, v)
 		assignmentTimes = append(assignmentTimes, times...)
+		decision, _ := sourceTime(v.ObservedAt, now)
+		decisionTimes = append(decisionTimes, decision)
 	}
 	for _, a := range p.stationActivities[row.Name] {
-		if !a.ActivityTarget.valid() {
+		if !a.valid(now) {
 			continue
 		}
 		v, times, ok := p.placementTimes(a.AllocationIdentity, now)
@@ -461,10 +514,10 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 			continue
 		}
 		activities = append(activities, a)
-		activityTimes = append(activityTimes, append(times, observed)...)
+		activityTimes = append(activityTimes, oldestTime(append(times, observed)))
 	}
 	for _, f := range p.stationFits[row.Name] {
-		if !f.WorkerIdentity.valid() || !boundedText(f.Workload) || !boundedText(f.Scope) || !boundedText(f.ReceiptRef) || (f.Fit != "fits" && f.Fit != "does_not_fit") {
+		if !f.valid(now) {
 			continue
 		}
 		times, ok := p.workerTimes(f.WorkerIdentity, now)
@@ -476,7 +529,7 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 			continue
 		}
 		fits = append(fits, f)
-		fitTimes = append(fitTimes, append(times, observed)...)
+		fitTimes = append(fitTimes, oldestTime(append(times, observed)))
 	}
 	if c.Assignments == "partial" {
 		row.Assignments = Unknown("no current generation-matched placement in partial coverage")
@@ -484,6 +537,14 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 			row.Assignments.Detail = p.failures["placements"]
 		} else if len(assignments) > 0 {
 			row.Assignments = observationReading("Scheduler verified placements", AssignmentSet{"partial", assignments}, assignmentTimes, now, staleAfter)
+			row.Assignments.VerifiedAt = row.Assignments.SampledAt
+			oldest := decisionTimes[0]
+			for _, at := range decisionTimes {
+				if at.Before(oldest) {
+					oldest = at
+				}
+			}
+			row.Assignments.SampledAt = &oldest
 		}
 	}
 	if c.Activity == "partial" {
@@ -491,7 +552,8 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 		if p.failures["activities"] != "" {
 			row.Activity.Detail = p.failures["activities"]
 		} else if len(activities) > 0 {
-			row.Activity = observationReading("bound public App/native observation", ActivitySet{"partial", activities}, activityTimes, now, staleAfter)
+			activities, activityTimes = sortTimed(activities, activityTimes)
+			row.Activity = observationReading("bound public App/native observation", ActivitySet{Coverage: "partial", Observations: activities, times: activityTimes}, activityTimes, now, staleAfter)
 		}
 	}
 	if c.Availability == "partial" {
@@ -499,22 +561,83 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 		if p.failures["availability"] != "" {
 			row.Availability.Detail = p.failures["availability"]
 		} else if len(fits) > 0 {
-			row.Availability = observationReading("Scheduler workload-scoped fit", FitSet{"partial", fits}, fitTimes, now, staleAfter)
+			fits, fitTimes = sortTimed(fits, fitTimes)
+			row.Availability = observationReading("Scheduler workload-scoped fit", FitSet{Coverage: "partial", Observations: fits, times: fitTimes}, fitTimes, now, staleAfter)
 		}
 	}
 	return row
 }
 
 func refreshPublicationReading(r Reading, now time.Time, staleAfter time.Duration) Reading {
-	if r.SampledAt != nil {
+	// Sorted immutable source times permit a binary-search slice boundary, not
+	// a full observation scan/allocation on each emitted telemetry frame.
+	var times []time.Time
+	switch value := r.Value.(type) {
+	case ActivitySet:
+		times = value.times
+	case FitSet:
+		times = value.times
+	}
+	if len(times) > 0 {
+		split := sort.Search(len(times), func(i int) bool { return !times[i].Before(now.Add(-staleAfter)) })
+		r.State = "stale"
+		sample := times[0]
+		if split < len(times) {
+			r.State = "current"
+			sample = times[split]
+		}
+		r.SampledAt = &sample
+		switch value := r.Value.(type) {
+		case ActivitySet:
+			value.StaleObservations = value.Observations[:split]
+			value.Observations = value.Observations[split:]
+			r.Value = value
+		case FitSet:
+			value.StaleObservations = value.Observations[:split]
+			value.Observations = value.Observations[split:]
+			r.Value = value
+		}
+		observed := now.UTC()
+		r.ObservedAt = &observed
+		return r
+	}
+	freshness := r.SampledAt
+	if r.VerifiedAt != nil {
+		freshness = r.VerifiedAt
+	}
+	if freshness != nil {
 		r.State = "current"
-		if now.Sub(*r.SampledAt) > staleAfter {
+		if now.Sub(*freshness) > staleAfter {
 			r.State = "stale"
 		}
 		observed := now.UTC()
 		r.ObservedAt = &observed
 	}
 	return r
+}
+
+func oldestTime(times []time.Time) time.Time {
+	oldest := times[0]
+	for _, at := range times {
+		if at.Before(oldest) {
+			oldest = at
+		}
+	}
+	return oldest
+}
+func sortTimed[T any](values []T, times []time.Time) ([]T, []time.Time) {
+	order := make([]int, len(times))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return times[order[i]].Before(times[order[j]]) })
+	sorted := make([]T, len(values))
+	stamps := make([]time.Time, len(times))
+	for i, position := range order {
+		sorted[i] = values[position]
+		stamps[i] = times[position]
+	}
+	return sorted, stamps
 }
 
 // Rendering only looks up this station's immutable prepared values and evaluates
@@ -589,5 +712,9 @@ func publicationSummary(r Reading) string {
 			parts[i] = string(runes[:160]) + "…"
 		}
 	}
-	return r.String() + " [partial: " + strings.Join(parts, "; ") + "]"
+	verified := ""
+	if r.VerifiedAt != nil {
+		verified = " worker verified@" + r.VerifiedAt.Format(time.RFC3339)
+	}
+	return r.String() + verified + " [partial: " + strings.Join(parts, "; ") + "]"
 }

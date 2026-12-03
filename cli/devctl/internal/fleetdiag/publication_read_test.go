@@ -38,7 +38,16 @@ func TestPublicationReadHelperProcess(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}
-	_, code := PublicationReadMain([]string{publicationReadArgument, os.Args[len(os.Args)-1]}, os.Stdout)
+	var code int
+	if os.Getenv("FLEET_TEST_PUBLICATION_UPDATE") == "1" {
+		_, code = PublicationUpdateMain([]string{publicationUpdateArgument, os.Args[len(os.Args)-1]}, os.Stdin, os.Stdout)
+		if signal := os.Getenv("FLEET_TEST_AFTER_REPLACE"); signal != "" && code == 0 {
+			_ = os.WriteFile(signal, []byte("replaced"), 0600)
+			time.Sleep(10 * time.Second)
+		}
+	} else {
+		_, code = PublicationReadMain([]string{publicationReadArgument, os.Args[len(os.Args)-1]}, os.Stdout)
+	}
 	os.Exit(code)
 }
 

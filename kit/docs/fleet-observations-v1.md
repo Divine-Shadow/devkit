@@ -3,7 +3,7 @@
 This additive input supplies the existing `fleet-diagnostics` assignments,
 activity and scoped fit readings. Scheduler owns explicit publication after an
 actual placement, supersession, withdrawal or supported observation. There is
-no automatic writer, universal activity feed or dispatch prerequisite. An absent
+no universal activity feed or dispatch prerequisite. An absent
 publication leaves these fields unknown while host sampling continues.
 
 The wire schema is `devkit/fleet-observations/v1`. The configured input is one
@@ -35,6 +35,12 @@ placement relation. Ticket IDs refer to actual Beads tickets; the relation does
 not invent their business status or assignee. This first version publishes the
 verified ticket-to-allocation relation, not a substitute for Beads business
 fields. Beads remains authoritative for ticket status and assignee.
+
+The current placement source is durable: an older decision remains applicable
+until exact supersession/withdrawal or a conflicting current incarnation. Its
+original `observedAt` is never renewed by worker refresh. Assignment readings
+display that time as `sampledAt` and the independently matching worker time as
+`verifiedAt`. Only the latter is subject to the configured short staleness limit.
 
 An optional placement `activityTarget` carries `provider`, `target`, `threadId`,
 optional `turnId` and `readBindingRef` from actual receiving. It is separate from
@@ -73,13 +79,58 @@ guest memory do not manufacture it.
 
 `generatedAt` describes export time. It never renews any source `observedAt` or
 withdrawal `effectiveAt`. Existing configured staleness applies independently to
-observations. A terminal disposition never expires into a revived allocation;
+worker, actor and fit observations; retained placement decisions use the durable
+semantics above. A terminal disposition never expires into a revived allocation;
 an invalid terminal record conservatively quarantines its exact identity.
 Future, malformed, expired, mismatched or withdrawn evidence cannot become a
 current assignment/activity/fit reading. One field's failed source does not
 erase other independent readings or stop Linux/Windows telemetry. Every refresh
 reads one coherent bounded publication; it does not merge older frames into a
 current allocation.
+
+With trusted Environment `currentWorkerBindingsPath` configured, the normal
+fleet refresh independently samples the supplied fixed receiving routes and
+atomically merges only current-worker observations. Explicit Scheduler updates
+must use `devkit fleet-observations publish ABSOLUTE_JSON_INPUT`: it validates a
+v1 input and merges exact placement identities and withdrawals through the same
+bounded locked helper. Omitted allocations/withdrawals are retained; supersession
+therefore requires an explicit terminal for the old allocation. An incoming
+placement never removes a retained terminal. Scheduler export `generatedAt`
+orders explicit updates separately from worker merge time in retained
+`schedulerUpdatedAt`. Repeating an older/equal export does not replace placement
+or coverage decisions. New exports merge actor/fit rows at their exact source
+identity and preserve the newer `observedAt`; omitted rows expire normally.
+Ordering validates typed identities and source times first. Missing and empty
+optional turn IDs are the same identity; invalid future rows cannot displace a
+valid retained row or block a later valid update.
+Exact placement decisions and terminal dispositions retain their newer source
+times. Worker
+samples in an explicit decision input are not treated as newly observed workers.
+The publisher requires an existing valid stable publication and configured path.
+Source timestamps are preserved; `generatedAt` records only the merge.
+
+Persisted `workerInvalidations` retain exact-incarnation `before` cutoffs. A
+sample at or before that cutoff cannot resurrect the deleted observation after
+waiting on the lock. A genuinely later successful guest read can recover it.
+The combined publication and each retained list remain bounded (2 MiB/512 rows).
+If a deadline prevents persisting one route's invalidation, that route is unknown
+in the current view while unaffected last-good rows remain visible. Real managed
+cleanup failure still returns nonzero and an incomplete frame.
+
+Activity and fit sets expose fresh rows in `observations` and retained expired
+rows separately in `staleObservations`. The station field is current when at
+least one independently matched observation is fresh; an old turn or workload
+scope cannot make a later fresh identity stale. Each row keeps its original
+source timestamp. Immutable expiration ordering is prepared at ingestion, so a
+frame uses a binary-search boundary rather than rebuilding global indexes or
+scanning every observation. Once all rows expire the field is stale.
+
+Cancellation before atomic replacement leaves the old file intact. Cancellation
+after replacement may report failure even though the complete new file is already
+visible; re-reading and repeating the same exact typed decision is safe. No partial
+JSON is published. A killed writer leaves at most one bounded reserved pending
+file, reused under the lock. File locking and automatic worker publication are
+supported on the supplied Linux tools lane; unsupported platforms fail explicitly.
 
 Scheduler's first concrete positive binding is the actual Derp2 `derpinator`
 slot 2 receiving, UUID `88e771bc-8b9d-4cb1-b04d-89c85e808961`, generation

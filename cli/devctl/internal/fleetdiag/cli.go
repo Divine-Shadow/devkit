@@ -14,14 +14,15 @@ import (
 )
 
 type Config struct {
-	InventoryPath         string            `json:"inventoryPath"`
-	StationKnownHostsPath string            `json:"stationKnownHostsPath"`
-	RefreshSeconds        int               `json:"refreshSeconds"`
-	TimeoutSeconds        int               `json:"timeoutSeconds"`
-	StaleSeconds          int               `json:"staleSeconds"`
-	FleetModeConfigPath   string            `json:"fleetModeConfigPath,omitempty"`
-	FleetModeStations     map[string]string `json:"fleetModeStations,omitempty"`
-	PublicationPath       string            `json:"publicationPath,omitempty"`
+	InventoryPath             string            `json:"inventoryPath"`
+	StationKnownHostsPath     string            `json:"stationKnownHostsPath"`
+	RefreshSeconds            int               `json:"refreshSeconds"`
+	TimeoutSeconds            int               `json:"timeoutSeconds"`
+	StaleSeconds              int               `json:"staleSeconds"`
+	FleetModeConfigPath       string            `json:"fleetModeConfigPath,omitempty"`
+	FleetModeStations         map[string]string `json:"fleetModeStations,omitempty"`
+	PublicationPath           string            `json:"publicationPath,omitempty"`
+	CurrentWorkerBindingsPath string            `json:"currentWorkerBindingsPath,omitempty"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -58,6 +59,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.PublicationPath != "" && !filepath.IsAbs(cfg.PublicationPath) {
 		return cfg, fmt.Errorf("publicationPath must be absolute")
+	}
+	if cfg.CurrentWorkerBindingsPath != "" && (!filepath.IsAbs(cfg.CurrentWorkerBindingsPath) || cfg.PublicationPath == "") {
+		return cfg, fmt.Errorf("absolute currentWorkerBindingsPath requires publicationPath")
 	}
 	return cfg, nil
 }
@@ -120,11 +124,19 @@ func Main(parent context.Context, args []string, stdout, stderr io.Writer, termi
 				defer stop()
 				return readPublication(readCtx, cfg.PublicationPath)
 			}}
+			if cfg.CurrentWorkerBindingsPath != "" {
+				publicationInput = automaticPublicationSource(cfg, stations)
+			}
 		}
 		// Eight workers, one queued inventory, one cycle at a time. The cycle bound
 		// includes queued stations and managed SSH termination grace.
 		batches := (len(stations) + 7) / 8
-		cycle, stop := context.WithTimeout(ctx, time.Duration(batches*(cfg.TimeoutSeconds+2))*time.Second)
+		cycleSeconds := batches * (cfg.TimeoutSeconds + 2)
+		// At most eight pinned routes, four at a time, plus bounded file helpers.
+		if cfg.CurrentWorkerBindingsPath != "" && cycleSeconds < 2*(cfg.TimeoutSeconds+2)+6 {
+			cycleSeconds = 2*(cfg.TimeoutSeconds+2) + 6
+		}
+		cycle, stop := context.WithTimeout(ctx, time.Duration(cycleSeconds)*time.Second)
 		err := collect(cycle, stations, baseFetch, time.Now, emit, publicationInput)
 		stop()
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
