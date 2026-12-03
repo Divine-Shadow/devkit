@@ -29,6 +29,7 @@ type Reading struct {
 	Detail       string     `json:"detail,omitempty"`
 	Value        any        `json:"value,omitempty"`
 	ObservedAt   *time.Time `json:"observedAt,omitempty"`
+	VerifiedAt   *time.Time `json:"verifiedAt,omitempty"`
 	Endpoint     string     `json:"endpoint,omitempty"`
 	Outcome      string     `json:"outcome,omitempty"`
 	HostKeyAlias string     `json:"hostKeyAlias,omitempty"`
@@ -147,16 +148,19 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 	type publicationResult struct {
 		value *publication
 		err   error
+		done  bool
 	}
 	var projection *publication
 	var publicationErr error
+	var publicationFatal error
 	publicationPending := source != nil
-	publicationAnswers := make(chan publicationResult, 1)
+	// One initial snapshot, at most eight binding updates, and one terminal.
+	publicationAnswers := make(chan publicationResult, 10)
 	var publicationSettled sync.WaitGroup
 	publish := func(complete bool) error {
-		view := View{RefreshedAt: now().UTC(), Complete: complete && !errors.Is(publicationErr, errPublicationCleanup), Stations: append([]Row(nil), rows...)}
+		view := View{RefreshedAt: now().UTC(), Complete: complete && publicationFatal == nil, Stations: append([]Row(nil), rows...)}
 		if source != nil {
-			if publicationPending {
+			if publicationPending && projection == nil && publicationErr == nil {
 				publicationErr = fmt.Errorf("awaiting bounded observation publication")
 			}
 			return publicationEmitter(emit, projection, publicationErr, source.staleAfter)(view)
@@ -170,11 +174,29 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 		publicationSettled.Add(1)
 		go func() {
 			defer publicationSettled.Done()
-			p, err := source.read(ctx)
-			publicationAnswers <- publicationResult{p, err}
+			if source.run != nil {
+				err := source.run(ctx, func(p *publication, err error) { publicationAnswers <- publicationResult{value: p, err: err} })
+				publicationAnswers <- publicationResult{err: err, done: true}
+			} else {
+				p, err := source.read(ctx)
+				publicationAnswers <- publicationResult{value: p, err: err, done: true}
+			}
 		}()
 	}
 	defer func() { cancel(); publicationSettled.Wait() }()
+	acceptPublication := func(result publicationResult) {
+		if result.value != nil {
+			projection, publicationErr = result.value, nil
+		} else if result.err != nil && projection == nil {
+			publicationErr = result.err
+		}
+		if errors.Is(result.err, errPublicationCleanup) {
+			publicationFatal = result.err
+		}
+		if result.done {
+			publicationPending = false
+		}
+	}
 	type result struct {
 		index int
 		row   Row
@@ -224,25 +246,25 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 				return err
 			}
 		case result := <-publicationAnswers:
-			projection, publicationErr = result.value, result.err
-			publicationPending = false
-			publicationSettled.Wait()
-			if left == 0 {
+			acceptPublication(result)
+			if !publicationPending {
+				publicationSettled.Wait()
+			}
+			if left == 0 && !publicationPending {
 				cancel()
 				settled.Wait()
 			}
-			if err := publish(left == 0); err != nil {
+			if err := publish(left == 0 && !publicationPending); err != nil {
 				return err
 			}
 		case <-ctx.Done():
 			cancel()
 			settled.Wait()
 			publicationSettled.Wait()
-			if publicationPending {
-				result := <-publicationAnswers
-				projection, publicationErr = result.value, result.err
-				publicationPending = false
+			for len(publicationAnswers) > 0 {
+				acceptPublication(<-publicationAnswers)
 			}
+			publicationPending = false
 			for len(answers) > 0 {
 				a := <-answers
 				rows[a.index] = a.row
@@ -259,14 +281,14 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			if err := publish(true); err != nil {
 				return err
 			}
-			if errors.Is(publicationErr, errPublicationCleanup) {
-				return publicationErr
+			if publicationFatal != nil {
+				return publicationFatal
 			}
 			return ctx.Err()
 		}
 	}
-	if errors.Is(publicationErr, errPublicationCleanup) {
-		return publicationErr
+	if publicationFatal != nil {
+		return publicationFatal
 	}
 	return nil
 }

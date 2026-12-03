@@ -131,12 +131,41 @@ producer contracts.
 An optional absolute `publicationPath` now accepts Scheduler's explicit
 [versioned observation publication](fleet-observations-v1.md) for verified ticket
 placements, generation-matched App/native observations and scoped fit. It is a
-local regular JSON file, read once per refresh, bounded to 2 MiB. There is no
-automatic writer or new App bridge. Missing/invalid optional data leaves those
+local regular JSON file, read once per refresh, bounded to 2 MiB. Missing/invalid optional data leaves those
 fields unknown while Linux/Windows sampling continues. Export time never renews
 source times; partial or empty coverage never proves idle or available. Use actual
 Scheduler/Environment receiving and supported observations, not example fixtures,
 for live coverage.
+
+An optional absolute `currentWorkerBindingsPath`, alongside `publicationPath`,
+enables automatic current-worker metadata reads during each normal refresh.
+Environment supplies the trusted `environment/fleet-current-worker-bindings/v1`
+document. Its pinned receiving contexts are separate from publication data; the
+publication cannot choose a command or retarget a worker. At most eight bindings
+are accepted, with four reads running concurrently. Each invokes only the fixed
+guest metadata program through the existing supplied context. It verifies the
+root-owned regular nonsymlink guest manifest, UUID, generation and exact cwd,
+and returns only those nonsecret identity fields and the guest observation time.
+No worker is started, restarted, assigned or enrolled by this operation.
+
+Healthy worker results update the view independently of slow routes. Each read
+has bounded output, a deadline and managed process-group cleanup. A failed read
+invalidates only its pinned incarnation's older observation; it cannot erase a
+newer concurrent observation. Worker-only updates preserve all decision, terminal,
+actor and fit source times. They use the same locked atomic publication protocol
+as `devkit fleet-observations publish ABSOLUTE_JSON_INPUT`, which Scheduler uses
+for explicit owning decision/withdrawal updates after adoption. Do not replace
+the shared file outside that protocol while automatic refresh is active.
+These optional local state writes support diagnostics, never dispatch admission.
+Missing bindings or unsupported actor readers remain unknown; this adds no App
+bridge, daemon or universal activity feed.
+
+A retained Scheduler placement does not expire merely because its decision is
+old. It stays bound until exact withdrawal/supersession or an actual conflicting
+incarnation. Its original decision `sampledAt` remains visible; assignment
+`verifiedAt` is the fresh matching worker time used for staleness. Actor and fit
+observations keep their own short freshness. Losing current-worker verification
+cannot imply that the allocation ended or became available.
 
 Collection runs at most eight station readers at a time. A mapped reader runs
 its Windows and Linux probes concurrently, at most sixteen bounded SSH processes
