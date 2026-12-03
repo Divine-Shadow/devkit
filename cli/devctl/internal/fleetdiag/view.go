@@ -12,23 +12,25 @@ import (
 )
 
 type Station struct {
-	Name     string `json:"name"`
-	Host     string `json:"worker_tail_ip"`
-	User     string `json:"worker_user"`
-	Hostname string `json:"expected_hostname"`
-	Identity string `json:"ssh_identity"`
-	Alias    string `json:"worker_alias"`
+	Name         string `json:"name"`
+	Host         string `json:"worker_tail_ip"`
+	User         string `json:"worker_user"`
+	Hostname     string `json:"expected_hostname"`
+	Identity     string `json:"ssh_identity"`
+	Alias        string `json:"worker_alias"`
+	HostKeyAlias string `json:"host_key_alias,omitempty"`
 }
 
 type Reading struct {
-	State      string     `json:"state"`
-	Source     string     `json:"source,omitempty"`
-	SampledAt  *time.Time `json:"sampledAt,omitempty"`
-	Detail     string     `json:"detail,omitempty"`
-	Value      any        `json:"value,omitempty"`
-	ObservedAt *time.Time `json:"observedAt,omitempty"`
-	Endpoint   string     `json:"endpoint,omitempty"`
-	Outcome    string     `json:"outcome,omitempty"`
+	State        string     `json:"state"`
+	Source       string     `json:"source,omitempty"`
+	SampledAt    *time.Time `json:"sampledAt,omitempty"`
+	Detail       string     `json:"detail,omitempty"`
+	Value        any        `json:"value,omitempty"`
+	ObservedAt   *time.Time `json:"observedAt,omitempty"`
+	Endpoint     string     `json:"endpoint,omitempty"`
+	Outcome      string     `json:"outcome,omitempty"`
+	HostKeyAlias string     `json:"hostKeyAlias,omitempty"`
 }
 
 type Row struct {
@@ -76,9 +78,12 @@ func LoadInventory(r io.Reader) ([]Station, error) {
 		Version     int       `json:"version"`
 		Stations    []Station `json:"stations"`
 		Controllers map[string]struct {
-			Host  string `json:"tailscale_ip"`
-			User  string `json:"ssh_user"`
-			Alias string `json:"worker_alias"`
+			Host         string `json:"tailscale_ip"`
+			User         string `json:"ssh_user"`
+			Alias        string `json:"worker_alias"`
+			Hostname     string `json:"expected_hostname"`
+			Identity     string `json:"ssh_identity"`
+			HostKeyAlias string `json:"host_key_alias"`
 		} `json:"controllers"`
 	}
 	d := json.NewDecoder(io.LimitReader(r, 2<<20))
@@ -94,7 +99,7 @@ func LoadInventory(r io.Reader) ([]Station, error) {
 	}
 	stations := wire.Stations
 	for name, c := range wire.Controllers {
-		stations = append(stations, Station{Name: name, Host: c.Host, User: c.User, Alias: c.Alias})
+		stations = append(stations, Station{Name: name, Host: c.Host, User: c.User, Alias: c.Alias, Hostname: c.Hostname, Identity: c.Identity, HostKeyAlias: c.HostKeyAlias})
 	}
 	if len(stations) == 0 || len(stations) > 128 {
 		return nil, fmt.Errorf("inventory needs 1..128 stations/controllers")

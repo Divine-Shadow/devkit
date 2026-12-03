@@ -42,9 +42,10 @@ type Disk struct {
 }
 
 func LinuxCollector(timeout, staleAfter time.Duration, stationKnownHosts string) Collector {
-	return func(ctx context.Context, s Station) Row {
-		row := emptyRow(s.Name)
-		if net.ParseIP(s.Host) == nil || !safeName(s.User) || !safeName(s.Hostname) || !filepath.IsAbs(s.Identity) {
+	return func(ctx context.Context, s Station) (row Row) {
+		row = emptyRow(s.Name)
+		defer func() { row.ConfiguredSSH.HostKeyAlias = s.HostKeyAlias }()
+		if net.ParseIP(s.Host) == nil || !safeName(s.User) || !safeName(s.Hostname) || !filepath.IsAbs(s.Identity) || (s.HostKeyAlias != "" && !validHostKeyAlias(s.HostKeyAlias)) {
 			row.Reachability.Detail = "no supported Linux route/expected hostname/enrolled identity configured"
 			return configuredSSHReading(row, s.Host, time.Now(), "not_configured", "unknown")
 		}
@@ -58,7 +59,11 @@ func LinuxCollector(timeout, staleAfter time.Duration, stationKnownHosts string)
 		// OpenSSH's own lookup supports hashed hosts, patterns and markers. It
 		// only reads the already enrolled station file; it never scans/enrolls keys.
 		keygen := filepath.Join(filepath.Dir(authority.Executable()), "ssh-keygen")
-		trusted, err := hasStationTrust(ctx, keygen, stationKnownHosts, s.Host)
+		trustName := s.Host
+		if s.HostKeyAlias != "" {
+			trustName = s.HostKeyAlias
+		}
+		trusted, err := hasStationTrust(ctx, keygen, stationKnownHosts, trustName)
 		if err != nil || !trusted {
 			row.Reachability.Detail = "enrolled station known-host binding unavailable"
 			return configuredSSHReading(row, s.Host, time.Now(), "trust_unavailable", "unknown")
@@ -66,14 +71,16 @@ func LinuxCollector(timeout, staleAfter time.Duration, stationKnownHosts string)
 		args := stationSSHArguments(s, stationKnownHosts)
 		output, outcome := runSSHProbe(ctx, authority.Executable(), args...)
 		if outcome != "verified_exit" {
-			return failedSSHProbe(row, s.Host, time.Now(), outcome)
+			row = failedSSHProbe(row, s.Host, time.Now(), outcome)
+			row.ConfiguredSSH.HostKeyAlias = s.HostKeyAlias
+			return row
 		}
 		return ParseLinux(s, output, time.Now(), staleAfter)
 	}
 }
 
 func hasStationTrust(ctx context.Context, keygen, path, host string) (bool, error) {
-	if !validTrustPath(path) || !filepath.IsAbs(keygen) || net.ParseIP(host) == nil {
+	if !validTrustPath(path) || !filepath.IsAbs(keygen) || !validHostKeyAlias(host) {
 		return false, fmt.Errorf("invalid station trust lookup")
 	}
 	info, err := os.Stat(path)
@@ -91,11 +98,21 @@ func hasStationTrust(ctx context.Context, keygen, path, host string) (bool, erro
 }
 
 func stationSSHArguments(s Station, stationKnownHosts string) []string {
-	return []string{"-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+	args := []string{"-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
 		"-o", "GlobalKnownHostsFile=/dev/null", "-o", "UserKnownHostsFile=" + quoteSSHValue(stationKnownHosts),
 		"-o", "UpdateHostKeys=no", "-o", "VerifyHostKeyDNS=no", "-o", "ClearAllForwardings=yes",
-		"-o", "ConnectTimeout=3", "-o", "ConnectionAttempts=1", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=1",
-		"-i", s.Identity, "-l", s.User, "--", s.Host, linuxRead}
+		"-o", "ConnectTimeout=3", "-o", "ConnectionAttempts=1", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=1"}
+	if s.HostKeyAlias != "" {
+		args = append(args, "-o", "HostKeyAlias="+s.HostKeyAlias)
+	}
+	return append(args, "-i", s.Identity, "-l", s.User, "--", s.Host, linuxRead)
+}
+
+func validHostKeyAlias(value string) bool {
+	if net.ParseIP(value) != nil {
+		return true
+	}
+	return safeName(value) && value[0] != '-' && value[0] != '.'
 }
 
 func validTrustPath(path string) bool {
@@ -133,7 +150,9 @@ func ParseLinux(s Station, output string, now time.Time, staleAfter time.Duratio
 	}
 	invalid := func() Row {
 		row.Reachability.Detail = "invalid or mismatched Linux sample"
-		return configuredSSHReading(row, s.Host, now, "invalid_sample", "failed")
+		row = configuredSSHReading(row, s.Host, now, "invalid_sample", "failed")
+		row.ConfiguredSSH.HostKeyAlias = s.HostKeyAlias
+		return row
 	}
 	if scan.Err() != nil || len(sections["HOST"]) != 1 || !strings.EqualFold(sections["HOST"][0], s.Hostname) || len(sections["TIME"]) != 1 {
 		return invalid()
@@ -199,7 +218,9 @@ func ParseLinux(s Station, output string, now time.Time, staleAfter time.Duratio
 	if row.Disk.State == "unknown" {
 		row.Disk.Detail = "root filesystem counters missing or invalid"
 	}
-	return configuredSSHReading(row, s.Host, now, "verified_sample", state)
+	row = configuredSSHReading(row, s.Host, now, "verified_sample", state)
+	row.ConfiguredSSH.HostKeyAlias = s.HostKeyAlias
+	return row
 }
 
 // configuredSSHReading updates only the configured route observation. In
@@ -246,6 +267,16 @@ func (w *probeOutput) Write(p []byte) (int, error) {
 }
 
 func runSSHProbe(parent context.Context, executable string, args ...string) (string, string) {
+	output, _, outcome := runConfiguredProbe(parent, executable, args...)
+	if outcome != "verified_exit" {
+		return "", outcome
+	}
+	return output, outcome
+}
+
+// runConfiguredProbe also retains bounded stdout from normal nonzero exits so
+// the maintained fleet-mode status protocol can validate its exit1 domain result.
+func runConfiguredProbe(parent context.Context, executable string, args ...string) (string, int, string) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stdout := &probeOutput{limit: 64 << 10, cancel: cancel}
@@ -255,24 +286,24 @@ func runSSHProbe(parent context.Context, executable string, args ...string) (str
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	result := execx.RunManagedCommand(ctx, execx.ManagedPolicy{TerminationGrace: time.Second}, cmd)
 	if execx.IsManagedCleanupError(result.Err) {
-		return "", "cleanup_failed"
+		return "", -1, "cleanup_failed"
 	}
 	if stdout.overflow || stderr.overflow {
-		return "", "output_limit"
+		return "", -1, "output_limit"
 	}
 	if parent.Err() == context.DeadlineExceeded {
-		return "", "timeout"
+		return "", -1, "timeout"
 	}
 	if parent.Err() != nil {
-		return "", "cancelled"
+		return "", -1, "cancelled"
 	}
 	if result.Code == 0 && result.Err == nil {
-		return string(stdout.data), "verified_exit"
+		return string(stdout.data), 0, "verified_exit"
 	}
 	if result.Code != 255 {
-		return "", "probe_failed"
+		return string(stdout.data), result.Code, "probe_failed"
 	}
-	return "", classifySSHFailure(string(stderr.data))
+	return "", 255, classifySSHFailure(string(stderr.data))
 }
 
 func classifySSHFailure(diagnostic string) string {
