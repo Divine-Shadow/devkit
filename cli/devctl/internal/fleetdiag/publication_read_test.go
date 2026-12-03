@@ -39,7 +39,10 @@ func TestPublicationReadHelperProcess(t *testing.T) {
 		}
 	}
 	var code int
-	if os.Getenv("FLEET_TEST_PUBLICATION_UPDATE") == "1" {
+	if os.Getenv("FLEET_TEST_NATIVE_PUBLISH") == "1" {
+		last := len(os.Args)
+		_, code = NativeBindingPublishMain([]string{nativeBindingPublishArgument, os.Args[last-3], os.Args[last-2], os.Args[last-1]}, os.Stdin, os.Stdout)
+	} else if os.Getenv("FLEET_TEST_PUBLICATION_UPDATE") == "1" {
 		_, code = PublicationUpdateMain([]string{publicationUpdateArgument, os.Args[len(os.Args)-1]}, os.Stdin, os.Stdout)
 		if signal := os.Getenv("FLEET_TEST_AFTER_REPLACE"); signal != "" && code == 0 {
 			_ = os.WriteFile(signal, []byte("replaced"), 0600)

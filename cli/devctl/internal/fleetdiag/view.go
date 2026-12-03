@@ -154,8 +154,8 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 	var publicationErr error
 	var publicationFatal error
 	publicationPending := source != nil
-	// One initial snapshot, at most eight binding updates, and one terminal.
-	publicationAnswers := make(chan publicationResult, 10)
+	// Initial, verified-pin projection, eight metadata/eight native updates, terminal.
+	publicationAnswers := make(chan publicationResult, 19)
 	var publicationSettled sync.WaitGroup
 	publish := func(complete bool) error {
 		view := View{RefreshedAt: now().UTC(), Complete: complete && publicationFatal == nil, Stations: append([]Row(nil), rows...)}

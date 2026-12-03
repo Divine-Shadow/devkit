@@ -160,6 +160,15 @@ These optional local state writes support diagnostics, never dispatch admission.
 Missing bindings or unsupported actor readers remain unknown; this adds no App
 bridge, daemon or universal activity feed.
 
+When the owning carrier supplies the versioned native association and Environment
+pins a compatible installed `nativeActivityExecutable` in its trusted worker
+binding, the same refresh can report actual native turn status. It joins the exact
+placement, current worker, workspace/root and public association before invoking
+the fixed read-only reader. The association alone stays unknown. Missing or
+unsupported actors stay unknown; no actor, upgrade or deployment is triggered by
+the view. See the [native association contract](fleet-observations-v1.md#optional-owning-native-association-and-guarded-reader)
+for the independent carrier lifecycle and receiving requirements.
+
 A retained Scheduler placement does not expire merely because its decision is
 old. It stays bound until exact withdrawal/supersession or an actual conflicting
 incarnation. Its original decision `sampledAt` remains visible; assignment

@@ -277,11 +277,14 @@ func runSSHProbe(parent context.Context, executable string, args ...string) (str
 // runConfiguredProbe also retains bounded stdout from normal nonzero exits so
 // the maintained fleet-mode status protocol can validate its exit1 domain result.
 func runConfiguredProbe(parent context.Context, executable string, args ...string) (string, int, string) {
+	return runConfiguredCommand(parent, exec.Command(executable, args...))
+}
+
+func runConfiguredCommand(parent context.Context, cmd *exec.Cmd) (string, int, string) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stdout := &probeOutput{limit: 64 << 10, cancel: cancel}
 	stderr := &probeOutput{limit: 8 << 10, cancel: cancel}
-	cmd := exec.Command(executable, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	result := execx.RunManagedCommand(ctx, execx.ManagedPolicy{TerminationGrace: time.Second}, cmd)
