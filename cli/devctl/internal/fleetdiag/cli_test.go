@@ -48,6 +48,12 @@ func TestZeroArgumentViewUsesConfiguredInventoryAndExplicitUnknowns(t *testing.T
 		if frames == 2 && !v.Complete {
 			t.Fatal("finite view not settled")
 		}
+		if v.Stations[0].HostObservation.State != "unknown" || v.Stations[0].WSLObservation.State != "unknown" {
+			t.Fatal("invented host or WSL observation")
+		}
+		if frames == 2 && v.Stations[0].ConfiguredSSH.Outcome != "not_configured" {
+			t.Fatal("missing explicit unsupported configured route")
+		}
 	}
 	if frames != 2 {
 		t.Fatalf("got%d frames", frames)

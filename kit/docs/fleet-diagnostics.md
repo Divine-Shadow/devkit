@@ -51,11 +51,38 @@ or a complete placement allowance. No Windows CIM or Incus collector is bound ye
 the view must not imply that Linux-only figures cover those layers. Swap remains
 separate from available RAM. Memory/disk counters do not decide availability.
 
-Each reading has its own state, source `sampledAt`, and value or reason. Source
-time is distinct from frame `refreshedAt`. Old samples are stale; future timestamps,
-foreign hostnames and malformed counters are unknown. SSH failure is unreachable
-for this observation, and can mean route, trust, authentication or timeout failure.
-It is never proof that a job ended. Missing pressure is a null/omitted pressure
+The view separates `hostObservation`, `wslObservation`, and `configuredSsh`.
+Host and WSL observations remain unknown unless supplied by maintained independent
+adapters; this collector currently binds neither. Even a verified Linux sample
+does not manufacture a physical-host or WSL-mode observation. For example, a host
+can be confirmed responding and WSL running while the configured Linux SSH route
+times out. That is a failed configured probe, not evidence that the host or WSL
+is off. Historical inventory notes and forwarded discoveries never become live
+host/WSL values.
+
+`configuredSsh` identifies the configured endpoint, observation time `observedAt`,
+and finite `outcome`. A verified sample is `current` or `stale` with outcome
+`verified_sample`; route/access failures are `failed` with `no_route`, `timeout`,
+`connection_refused`, `host_key_failed`, `authentication_failed`, or conservative
+`probe_failed`. Missing configuration, tools or enrolled trust remain `unknown`
+with `not_configured`, `tool_unavailable`, or `trust_unavailable`. Malformed or
+foreign samples fail as `invalid_sample`; bounded-output and managed cleanup
+failures have their own categories. Diagnostic categories describe only this
+probe. Raw SSH stderr is bounded, classified in the C locale and never displayed.
+An observed alternate endpoint is not adopted without normal inventory and
+identity verification. No restart, wake, trust enrollment or route repair follows
+from an observation.
+
+For existing JSON consumers, `reachability` is retained with its original shape
+and `current`/`stale`/`unknown`/`unreachable` states. It is a legacy alias for the
+configured Linux SSH observation, never physical host reachability. New consumers
+should use `configuredSsh`; the terminal explicitly labels host, WSL and configured
+SSH separately. No consumer should infer availability or task completion from it.
+
+Each reading retains its source `sampledAt` where available, distinct from probe
+`observedAt` and frame `refreshedAt`. Old samples are stale; future timestamps,
+foreign hostnames and malformed counters cannot become verified readings.
+Missing pressure is a null/omitted pressure
 field, not zero. Missing memory does not hide a valid disk reading.
 
 Beads assignments, live agent turn activity and business placement availability

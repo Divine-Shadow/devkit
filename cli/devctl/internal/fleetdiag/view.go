@@ -21,21 +21,27 @@ type Station struct {
 }
 
 type Reading struct {
-	State     string     `json:"state"`
-	Source    string     `json:"source,omitempty"`
-	SampledAt *time.Time `json:"sampledAt,omitempty"`
-	Detail    string     `json:"detail,omitempty"`
-	Value     any        `json:"value,omitempty"`
+	State      string     `json:"state"`
+	Source     string     `json:"source,omitempty"`
+	SampledAt  *time.Time `json:"sampledAt,omitempty"`
+	Detail     string     `json:"detail,omitempty"`
+	Value      any        `json:"value,omitempty"`
+	ObservedAt *time.Time `json:"observedAt,omitempty"`
+	Endpoint   string     `json:"endpoint,omitempty"`
+	Outcome    string     `json:"outcome,omitempty"`
 }
 
 type Row struct {
-	Name         string  `json:"name"`
-	Reachability Reading `json:"reachability"`
-	Availability Reading `json:"availability"`
-	Memory       Reading `json:"memory"`
-	Disk         Reading `json:"disk"`
-	Assignments  Reading `json:"assignments"`
-	Activity     Reading `json:"activity"`
+	Name            string  `json:"name"`
+	Reachability    Reading `json:"reachability"`
+	HostObservation Reading `json:"hostObservation"`
+	WSLObservation  Reading `json:"wslObservation"`
+	ConfiguredSSH   Reading `json:"configuredSsh"`
+	Availability    Reading `json:"availability"`
+	Memory          Reading `json:"memory"`
+	Disk            Reading `json:"disk"`
+	Assignments     Reading `json:"assignments"`
+	Activity        Reading `json:"activity"`
 }
 
 type View struct {
@@ -48,11 +54,16 @@ func Unknown(detail string) Reading { return Reading{State: "unknown", Detail: d
 
 func emptyRow(name string) Row {
 	row := Row{Name: name, Reachability: Unknown("awaiting sample"),
-		Availability: Unknown("no maintained placement-availability producer bound"),
-		Memory:       Unknown("awaiting sample"), Disk: Unknown("awaiting sample"),
+		HostObservation: Unknown("no maintained host-observation adapter bound"),
+		WSLObservation:  Unknown("no maintained WSL-observation adapter bound"),
+		ConfiguredSSH:   Unknown("awaiting configured Linux SSH probe"),
+		Availability:    Unknown("no maintained placement-availability producer bound"),
+		Memory:          Unknown("awaiting sample"), Disk: Unknown("awaiting sample"),
 		Assignments: Unknown("no aggregate Beads station-assignment contract supplied"),
 		Activity:    Unknown("App thread status has no supplied station mapping or CLI adapter")}
 	row.Reachability.Source = "SSH hostname-bound Linux observation"
+	row.ConfiguredSSH.Source = "configured Linux SSH probe"
+	row.ConfiguredSSH.Outcome = "pending"
 	row.Memory.Source = "Linux /proc/meminfo and /proc/pressure/memory"
 	row.Disk.Source = "Linux df -Pk /"
 	return row
@@ -122,6 +133,7 @@ func Collect(ctx context.Context, stations []Station, fetch Collector, now func(
 	rows := make([]Row, len(stations))
 	for i, s := range stations {
 		rows[i] = emptyRow(s.Name)
+		rows[i].ConfiguredSSH.Endpoint = s.Host
 	}
 	publish := func(complete bool) error {
 		return emit(View{RefreshedAt: now().UTC(), Complete: complete, Stations: append([]Row(nil), rows...)})
@@ -187,6 +199,10 @@ func Collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			for i := range rows {
 				if rows[i].Reachability.Detail == "awaiting sample" {
 					rows[i].Reachability.Detail = "collection deadline or cancellation"
+					rows[i].ConfiguredSSH.Detail = "collection deadline or cancellation before probe result"
+					rows[i].ConfiguredSSH.Outcome = "cancelled"
+					observed := now().UTC()
+					rows[i].ConfiguredSSH.ObservedAt = &observed
 				}
 			}
 			if err := publish(true); err != nil {

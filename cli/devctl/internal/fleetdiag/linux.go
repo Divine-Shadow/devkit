@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -45,12 +46,12 @@ func LinuxCollector(timeout, staleAfter time.Duration, stationKnownHosts string)
 		row := emptyRow(s.Name)
 		if net.ParseIP(s.Host) == nil || !safeName(s.User) || !safeName(s.Hostname) || !filepath.IsAbs(s.Identity) {
 			row.Reachability.Detail = "no supported Linux route/expected hostname/enrolled identity configured"
-			return row
+			return configuredSSHReading(row, s.Host, time.Now(), "not_configured", "unknown")
 		}
 		authority, err := sshauthority.Package()
 		if err != nil {
 			row.Reachability.Detail = "package SSH authority unavailable"
-			return row
+			return configuredSSHReading(row, s.Host, time.Now(), "tool_unavailable", "unknown")
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -60,14 +61,12 @@ func LinuxCollector(timeout, staleAfter time.Duration, stationKnownHosts string)
 		trusted, err := hasStationTrust(ctx, keygen, stationKnownHosts, s.Host)
 		if err != nil || !trusted {
 			row.Reachability.Detail = "enrolled station known-host binding unavailable"
-			return row
+			return configuredSSHReading(row, s.Host, time.Now(), "trust_unavailable", "unknown")
 		}
 		args := stationSSHArguments(s, stationKnownHosts)
-		output, result := execx.CaptureManaged(ctx, execx.ManagedPolicy{TerminationGrace: time.Second}, 64<<10, authority.Executable(), args...)
-		if result.Code != 0 || result.Err != nil {
-			row.Reachability.State = "unreachable"
-			row.Reachability.Detail = "SSH did not return a verified sample (route, trust, authentication or timeout failure)"
-			return row
+		output, outcome := runSSHProbe(ctx, authority.Executable(), args...)
+		if outcome != "verified_exit" {
+			return failedSSHProbe(row, s.Host, time.Now(), outcome)
 		}
 		return ParseLinux(s, output, time.Now(), staleAfter)
 	}
@@ -132,7 +131,10 @@ func ParseLinux(s Station, output string, now time.Time, staleAfter time.Duratio
 			sections[section] = append(sections[section], line)
 		}
 	}
-	invalid := func() Row { row.Reachability.Detail = "invalid or mismatched Linux sample"; return row }
+	invalid := func() Row {
+		row.Reachability.Detail = "invalid or mismatched Linux sample"
+		return configuredSSHReading(row, s.Host, now, "invalid_sample", "failed")
+	}
 	if scan.Err() != nil || len(sections["HOST"]) != 1 || !strings.EqualFold(sections["HOST"][0], s.Hostname) || len(sections["TIME"]) != 1 {
 		return invalid()
 	}
@@ -197,12 +199,106 @@ func ParseLinux(s Station, output string, now time.Time, staleAfter time.Duratio
 	if row.Disk.State == "unknown" {
 		row.Disk.Detail = "root filesystem counters missing or invalid"
 	}
+	return configuredSSHReading(row, s.Host, now, "verified_sample", state)
+}
+
+// configuredSSHReading updates only the configured route observation. In
+// particular, a failed route must not overwrite independently supplied host/WSL
+// observations. reachability is retained as the legacy SSH-scoped JSON field.
+func configuredSSHReading(row Row, endpoint string, observed time.Time, outcome, state string) Row {
+	observed = observed.UTC()
+	row.ConfiguredSSH = row.Reachability
+	row.ConfiguredSSH.State = state
+	row.ConfiguredSSH.Source = "configured Linux SSH probe"
+	row.ConfiguredSSH.Endpoint = endpoint
+	row.ConfiguredSSH.ObservedAt = &observed
+	row.ConfiguredSSH.Outcome = outcome
 	return row
+}
+
+func failedSSHProbe(row Row, endpoint string, observed time.Time, outcome string) Row {
+	row.Reachability.State = "unreachable" // compatibility: configured SSH, never physical host power
+	row.Reachability.Detail = "configured Linux SSH probe failed; host and WSL observations are independent"
+	return configuredSSHReading(row, endpoint, observed, outcome, "failed")
+}
+
+// probeOutput bounds retained diagnostics and cancels the existing managed
+// process group on overflow. Raw stderr is used only for finite classification
+// and is never included in fleet output or interpreted as host/WSL authority.
+type probeOutput struct {
+	data     []byte
+	limit    int
+	overflow bool
+	cancel   context.CancelFunc
+}
+
+func (w *probeOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := w.limit - len(w.data)
+	if len(p) > remaining {
+		w.data = append(w.data, p[:remaining]...)
+		w.overflow = true
+		w.cancel()
+	} else {
+		w.data = append(w.data, p...)
+	}
+	return n, nil
+}
+
+func runSSHProbe(parent context.Context, executable string, args ...string) (string, string) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stdout := &probeOutput{limit: 64 << 10, cancel: cancel}
+	stderr := &probeOutput{limit: 8 << 10, cancel: cancel}
+	cmd := exec.Command(executable, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	result := execx.RunManagedCommand(ctx, execx.ManagedPolicy{TerminationGrace: time.Second}, cmd)
+	if execx.IsManagedCleanupError(result.Err) {
+		return "", "cleanup_failed"
+	}
+	if stdout.overflow || stderr.overflow {
+		return "", "output_limit"
+	}
+	if parent.Err() == context.DeadlineExceeded {
+		return "", "timeout"
+	}
+	if parent.Err() != nil {
+		return "", "cancelled"
+	}
+	if result.Code == 0 && result.Err == nil {
+		return string(stdout.data), "verified_exit"
+	}
+	if result.Code != 255 {
+		return "", "probe_failed"
+	}
+	return "", classifySSHFailure(string(stderr.data))
+}
+
+func classifySSHFailure(diagnostic string) string {
+	diagnostic = strings.ToLower(diagnostic)
+	switch {
+	case strings.Contains(diagnostic, "no route to host"), strings.Contains(diagnostic, "network is unreachable"):
+		return "no_route"
+	case strings.Contains(diagnostic, "connection timed out"), strings.Contains(diagnostic, "operation timed out"):
+		return "timeout"
+	case strings.Contains(diagnostic, "connection refused"):
+		return "connection_refused"
+	case strings.Contains(diagnostic, "host key verification failed"), strings.Contains(diagnostic, "remote host identification has changed"):
+		return "host_key_failed"
+	case strings.Contains(diagnostic, "permission denied"), strings.Contains(diagnostic, "authentication failed"):
+		return "authentication_failed"
+	default:
+		return "probe_failed"
+	}
 }
 
 func (r Reading) String() string {
 	if r.SampledAt != nil {
 		return fmt.Sprintf("%s@%s", r.State, r.SampledAt.Format(time.RFC3339))
+	}
+	if r.ObservedAt != nil {
+		return fmt.Sprintf("%s@%s", r.State, r.ObservedAt.Format(time.RFC3339))
 	}
 	return r.State
 }
