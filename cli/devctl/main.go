@@ -468,10 +468,16 @@ func main() {
 	if handled, code := fleetdiag.PublicationUpdateMain(os.Args[1:], os.Stdin, os.Stdout); handled {
 		os.Exit(code)
 	}
+	if handled, code := fleetdiag.NativeBindingPublishMain(os.Args[1:], os.Stdin, os.Stdout); handled {
+		os.Exit(code)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "fleet-diagnostics" {
 		os.Exit(fleetdiag.Main(context.Background(), os.Args[2:], os.Stdout, os.Stderr, stdoutIsTTY()))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "fleet-observations" {
+		if len(os.Args) > 2 && os.Args[2] == "publish-native-binding" {
+			os.Exit(fleetdiag.PublishNativeMain(context.Background(), os.Args[3:], os.Stdin, os.Stdout, os.Stderr))
+		}
 		os.Exit(fleetdiag.PublishMain(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 	}
 	var project string

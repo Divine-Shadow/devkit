@@ -15,10 +15,11 @@ import (
 const publicationUpdateArgument = "__fleet-diagnostics-update-publication"
 
 type workerUpdate struct {
-	Workers          []CurrentWorker  `json:"workers,omitempty"`
-	Invalidations    []WorkerIdentity `json:"invalidations,omitempty"`
-	InvalidateBefore string           `json:"invalidateBefore,omitempty"`
-	Decisions        json.RawMessage  `json:"decisions,omitempty"`
+	Workers          []CurrentWorker   `json:"workers,omitempty"`
+	Invalidations    []WorkerIdentity  `json:"invalidations,omitempty"`
+	InvalidateBefore string            `json:"invalidateBefore,omitempty"`
+	Decisions        json.RawMessage   `json:"decisions,omitempty"`
+	NativeRead       *nativeReadUpdate `json:"nativeRead,omitempty"`
 }
 type workerInvalidation struct {
 	WorkerIdentity
@@ -42,26 +43,30 @@ func PublicationUpdateMain(args []string, stdin io.Reader, stdout io.Writer) (bo
 	if json.Unmarshal(data, &update) != nil {
 		return true, 1
 	}
-	unlock, err := lockPublication(args[1])
+	return true, updatePublicationFile(args[1], stdout, func(current []byte) ([]byte, error) { return mergeWorkerUpdate(current, update, time.Now()) })
+}
+
+func updatePublicationFile(path string, stdout io.Writer, merge func([]byte) ([]byte, error)) int {
+	unlock, err := lockPublication(path)
 	if err != nil {
-		return true, 1
+		return 1
 	}
 	defer unlock()
-	current, err := readRegularPublicationFile(args[1])
+	current, err := readRegularPublicationFile(path)
 	if err != nil {
-		return true, 1
+		return 1
 	}
-	merged, err := mergeWorkerUpdate(current, update, time.Now())
+	merged, err := merge(current)
 	if err != nil {
-		return true, 1
+		return 1
 	}
-	if err = atomicPublicationFile(args[1], merged); err != nil {
-		return true, 1
+	if err = atomicPublicationFile(path, merged); err != nil {
+		return 1
 	}
 	if _, err = stdout.Write(merged); err != nil {
-		return true, 1
+		return 1
 	}
-	return true, 0
+	return 0
 }
 
 func readRegularPublicationFile(path string) ([]byte, error) {
@@ -313,6 +318,11 @@ func mergeWorkerUpdate(data []byte, update workerUpdate, now time.Time) ([]byte,
 	}
 	document["workerInvalidations"], _ = json.Marshal(retained)
 	document["currentWorkers"], _ = json.Marshal(workers)
+	if update.NativeRead != nil {
+		if err := mergeNativeRead(document, *update.NativeRead, now); err != nil {
+			return nil, err
+		}
+	}
 	document["generatedAt"], _ = json.Marshal(now.UTC().Format(time.RFC3339Nano))
 	result, err := json.Marshal(document)
 	if err != nil || len(result) > publicationLimit {

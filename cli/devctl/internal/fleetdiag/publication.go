@@ -85,6 +85,8 @@ type ActivitySet struct {
 	Observations      []PublishedActivity `json:"observations"`
 	StaleObservations []PublishedActivity `json:"staleObservations,omitempty"`
 	times             []time.Time
+	all               []PublishedActivity
+	history           int
 }
 type FitSet struct {
 	Coverage          string         `json:"coverage"`
@@ -107,6 +109,12 @@ type publication struct {
 	stationActivities map[string][]PublishedActivity
 	stationFits       map[string][]PublishedFit
 	prepared          map[string]Row
+	nativeBindings    map[string]nativeBindingRow
+	nativeReads       map[string]nativeReadRecord
+	nativeAutoKeys    map[string]bool
+	nativeCoverage    map[string]bool
+	nativePinKeys     map[WorkerIdentity]string
+	nativeHistory     map[string][]PublishedActivity
 }
 
 func boundedText(s string) bool {
@@ -278,6 +286,8 @@ func parsePublication(data []byte, now time.Time) (*publication, error) {
 		Withdrawals    json.RawMessage `json:"withdrawals"`
 		Activities     json.RawMessage `json:"activities"`
 		Availability   json.RawMessage `json:"availability"`
+		NativeBindings json.RawMessage `json:"nativeActivityBindings"`
+		NativeReads    json.RawMessage `json:"nativeActivityObservations"`
 	}
 	if json.Unmarshal(data, &wire) != nil || wire.SchemaVersion != publicationSchema {
 		return nil, fmt.Errorf("unsupported or invalid observation publication")
@@ -287,6 +297,15 @@ func parsePublication(data []byte, now time.Time) (*publication, error) {
 		return nil, fmt.Errorf("invalid observation publication time")
 	}
 	p := &publication{generated: generated, coverage: map[string]PublicationCoverage{}, workers: map[string]CurrentWorker{}, conflicts: map[string]bool{}, placements: map[string]PublishedPlacement{}, withdrawn: map[string]bool{}, failures: map[string]string{}}
+	var nativeErr error
+	p.nativeBindings, _, nativeErr = normalizeNativeBindings(wire.NativeBindings, now)
+	if nativeErr != nil {
+		p.failures["nativeBindings"] = "native association source malformed"
+	}
+	p.nativeReads, nativeErr = normalizeNativeReads(wire.NativeReads, now)
+	if nativeErr != nil {
+		p.failures["nativeReads"] = "native observation source malformed"
+	}
 	coverage, err := decodeEntries[PublicationCoverage](wire.Coverage)
 	if err != nil {
 		return nil, fmt.Errorf("invalid observation coverage")
@@ -413,6 +432,16 @@ func (p *publication) prepareIndex(now time.Time) {
 	p.stationActivities = map[string][]PublishedActivity{}
 	p.stationFits = map[string][]PublishedFit{}
 	p.prepared = map[string]Row{}
+	nativeActivities := p.prepareNativeActivities(now)
+	activities := make([]PublishedActivity, 0, len(p.activities)+len(nativeActivities))
+	for _, activity := range p.activities {
+		if p.coverage[activity.Station].Activity == "partial" && !p.nativeAutoKeys[activity.observationKey()] {
+			activities = append(activities, activity)
+		}
+	}
+	for _, key := range sortedKeys(nativeActivities) {
+		activities = append(activities, nativeActivities[key])
+	}
 	keys := make([]string, 0, len(p.placements))
 	for key := range p.placements {
 		keys = append(keys, key)
@@ -422,16 +451,16 @@ func (p *publication) prepareIndex(now time.Time) {
 		v := p.placements[key]
 		p.stationPlacements[v.Station] = append(p.stationPlacements[v.Station], v)
 	}
-	activityKeys := make([]string, len(p.activities))
+	activityKeys := make([]string, len(activities))
 	activityCounts := map[string]int{}
-	for i, a := range p.activities {
+	for i, a := range activities {
 		if !a.valid(now) {
 			continue
 		}
 		activityKeys[i] = a.observationKey()
 		activityCounts[activityKeys[i]]++
 	}
-	for i, a := range p.activities {
+	for i, a := range activities {
 		if !a.valid(now) {
 			continue
 		}
@@ -459,12 +488,20 @@ func (p *publication) prepareIndex(now time.Time) {
 	for station := range p.coverage {
 		p.prepared[station] = p.prepareStation(emptyRow(station), now, time.Minute)
 	}
+	for station := range p.nativeCoverage {
+		if _, exists := p.prepared[station]; !exists {
+			p.prepared[station] = p.prepareStation(emptyRow(station), now, time.Minute)
+		}
+	}
 }
 
 func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Duration) Row {
 	c, ok := p.coverage[row.Name]
-	if !ok {
+	if !ok && !p.nativeCoverage[row.Name] {
 		return row
+	}
+	if p.nativeCoverage[row.Name] {
+		c.Activity = "partial"
 	}
 	row.Assignments = Unknown("assignments not covered by Scheduler publication")
 	row.Activity = Unknown("activity not covered by Scheduler publication")
@@ -491,12 +528,18 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 			continue
 		}
 		v, times, ok := p.placementTimes(a.AllocationIdentity, now)
-		if !ok || v.ActivityTarget == nil || !v.ActivityTarget.valid() {
+		if !ok {
 			continue
 		}
-		target := *v.ActivityTarget
-		if a.Provider != target.Provider || a.Target != target.Target || a.ThreadID != target.ThreadID || a.ReadBindingRef != target.ReadBindingRef || (target.TurnID != "" && a.TurnID != target.TurnID) {
-			continue
+		if v.ActivityTarget == nil {
+			if !p.nativeAutoKeys[a.observationKey()] {
+				continue
+			}
+		} else {
+			target := *v.ActivityTarget
+			if !target.valid() || a.Provider != target.Provider || a.Target != target.Target || a.ThreadID != target.ThreadID || a.ReadBindingRef != target.ReadBindingRef || (target.TurnID != "" && a.TurnID != target.TurnID) {
+				continue
+			}
 		}
 		if a.Kind == "turn" {
 			if a.TurnID == "" || (a.Status != "inProgress" && a.Status != "completed" && a.Status != "failed" && a.Status != "interrupted") {
@@ -549,11 +592,24 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 	}
 	if c.Activity == "partial" {
 		row.Activity = Unknown("no generation-matched supported actor observation in partial coverage")
-		if p.failures["activities"] != "" {
-			row.Activity.Detail = p.failures["activities"]
-		} else if len(activities) > 0 {
+		history := p.nativeHistory[row.Name]
+		if len(activities) > 0 {
 			activities, activityTimes = sortTimed(activities, activityTimes)
-			row.Activity = observationReading("bound public App/native observation", ActivitySet{Coverage: "partial", Observations: activities, times: activityTimes}, activityTimes, now, staleAfter)
+			row.Activity = observationReading("bound public App/native observation", activitySetWithHistory(activities, activityTimes, history), activityTimes, now, staleAfter)
+		} else if len(history) > 0 {
+			sampled, _ := sourceTime(history[0].ObservedAt, now)
+			for _, a := range history {
+				at, _ := sourceTime(a.ObservedAt, now)
+				if at.Before(sampled) {
+					sampled = at
+				}
+			}
+			observed := now.UTC()
+			row.Activity = Reading{State: "unknown", Source: "bound native observation history", SampledAt: &sampled, ObservedAt: &observed, Value: activitySetWithHistory(nil, nil, history), Detail: "compatible trusted native pin not verified in this refresh; retained source observations are historical"}
+		} else if p.failures["activities"] != "" {
+			row.Activity.Detail = p.failures["activities"]
+		} else if p.failures["nativeReads"] != "" {
+			row.Activity.Detail = p.failures["nativeReads"]
 		}
 	}
 	if c.Availability == "partial" {
@@ -589,14 +645,19 @@ func refreshPublicationReading(r Reading, now time.Time, staleAfter time.Duratio
 		r.SampledAt = &sample
 		switch value := r.Value.(type) {
 		case ActivitySet:
-			value.StaleObservations = value.Observations[:split]
-			value.Observations = value.Observations[split:]
+			value.StaleObservations = value.all[:value.history+split]
+			value.Observations = value.all[value.history+split:]
 			r.Value = value
 		case FitSet:
 			value.StaleObservations = value.Observations[:split]
 			value.Observations = value.Observations[split:]
 			r.Value = value
 		}
+		observed := now.UTC()
+		r.ObservedAt = &observed
+		return r
+	}
+	if value, ok := r.Value.(ActivitySet); ok && value.history > 0 {
 		observed := now.UTC()
 		r.ObservedAt = &observed
 		return r
@@ -614,6 +675,13 @@ func refreshPublicationReading(r Reading, now time.Time, staleAfter time.Duratio
 		r.ObservedAt = &observed
 	}
 	return r
+}
+
+func activitySetWithHistory(current []PublishedActivity, times []time.Time, history []PublishedActivity) ActivitySet {
+	all := make([]PublishedActivity, 0, len(current)+len(history))
+	all = append(all, history...)
+	all = append(all, current...)
+	return ActivitySet{Coverage: "partial", Observations: all[len(history):], StaleObservations: all[:len(history)], times: times, all: all, history: len(history)}
 }
 
 func oldestTime(times []time.Time) time.Time {

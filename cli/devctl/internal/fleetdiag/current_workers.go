@@ -24,10 +24,12 @@ with os.fdopen(fd) as f:
 
 type currentWorkerBinding struct {
 	WorkerIdentity
-	Root               string `json:"root"`
-	ReceivingDirectory string `json:"receivingDirectory"`
-	ReceivingReceipt   string `json:"receivingReceipt"`
-	Context            struct {
+	Root                     string `json:"root"`
+	WorkspaceID              string `json:"workspaceId"`
+	NativeActivityExecutable string `json:"nativeActivityExecutable,omitempty"`
+	ReceivingDirectory       string `json:"receivingDirectory"`
+	ReceivingReceipt         string `json:"receivingReceipt"`
+	Context                  struct {
 		Path       string   `json:"path"`
 		PrefixArgs []string `json:"prefixArgs"`
 	} `json:"context"`
@@ -135,58 +137,13 @@ func observeCurrentWorkers(ctx context.Context, bindings []currentWorkerBinding,
 }
 
 func automaticPublicationSource(cfg Config, stations []Station) *publicationSource {
-	return &publicationSource{staleAfter: time.Duration(cfg.StaleSeconds) * time.Second, run: func(ctx context.Context, emit func(*publication, error)) error {
-		initial, err := readPublication(ctx, cfg.PublicationPath)
-		emit(initial, err)
-		if err != nil {
-			return err
-		}
-		data, err := readRegularBytes(ctx, cfg.CurrentWorkerBindingsPath)
-		if err != nil {
-			return err
-		}
-		bindings, err := parseCurrentWorkerBindings(data, stations)
-		if err != nil {
-			return err
-		}
-		return refreshWorkerPublication(ctx, initial, bindings, time.Duration(cfg.TimeoutSeconds)*time.Second, readCurrentWorker, func(ctx context.Context, update workerUpdate) (*publication, error) {
-			return updatePublication(ctx, cfg.PublicationPath, update)
-		}, emit)
-	}}
+	return newObservationSource(cfg, stations, observationSourceDependencies{readFile: readRegularBytes, readWorker: readCurrentWorker, readNative: readNativeActivity, writeWorker: func(ctx context.Context, update workerUpdate) (*publication, error) {
+		return updatePublication(ctx, cfg.PublicationPath, update)
+	}, writeNative: func(ctx context.Context, update nativeReadUpdate) (*publication, error) {
+		return updatePublication(ctx, cfg.PublicationPath, workerUpdate{NativeRead: &update})
+	}})
 }
 
 func refreshWorkerPublication(ctx context.Context, last *publication, bindings []currentWorkerBinding, timeout time.Duration, read currentWorkerReader, write func(context.Context, workerUpdate) (*publication, error), emit func(*publication, error)) error {
-	quarantined := map[WorkerIdentity]bool{}
-	return observeCurrentWorkers(ctx, bindings, timeout, read, func(update workerUpdate) error {
-		value, err := write(ctx, update)
-		if err != nil {
-			// The shared deadline can prevent persisting a failed-route invalidation.
-			// Quarantine only that route in this view; retain unrelated settled results.
-			for _, w := range update.Invalidations {
-				quarantined[w] = true
-			}
-			for _, w := range update.Workers {
-				quarantined[w.WorkerIdentity] = true
-			}
-			value = last
-		} else {
-			for _, w := range update.Workers {
-				delete(quarantined, w.WorkerIdentity)
-			}
-		}
-		if len(quarantined) > 0 {
-			snapshot := *value
-			snapshot.workers = map[string]CurrentWorker{}
-			for key, w := range value.workers {
-				if !quarantined[w.WorkerIdentity] {
-					snapshot.workers[key] = w
-				}
-			}
-			snapshot.prepareIndex(time.Now())
-			value = &snapshot
-		}
-		last = value
-		emit(value, err)
-		return err
-	})
+	return refreshObservations(ctx, last, bindings, timeout, time.Minute, read, write, nil, nil, emit)
 }

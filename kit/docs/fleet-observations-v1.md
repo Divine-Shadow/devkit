@@ -143,3 +143,97 @@ Before live coverage is claimed, Scheduler supplies an actual export with curren
 receiving and supported activity observations. Consumer fixtures prove decoding
 and failure behavior, not live coverage. Normal independent review, full local
 CI, publication and canonical installed receiving remain required for code changes.
+
+## Optional owning native association and guarded reader
+
+The native provider emits `fleet/native-activity-binding` on its own invocation
+stream after a confirmed Root start. The maintained owning carrier may consume
+that event from its known stream; the collector never discovers or scrapes logs.
+The carrier supplies inventory `station`, `slot` and `requestRef` from its
+independently verified intake. The public event is an association, not activity.
+
+The fixed host entry is:
+
+```sh
+devkit fleet-observations publish-native-binding < lifecycle-input.json
+```
+
+One bounded input object contains numeric `schemaVersion: 1`, `operation` (`bind`
+or `retire`), `station`, `slot`, `requestRef`, `association` and `observedAt`.
+A retirement also contains `disposition` (`ended` or `unavailable`). The
+association preserves every event field: numeric `schemaVersion: 1`, `provider:
+"native"`, `target`, `workerUuid`, `workerGeneration`, `workspaceId`, `root`,
+`threadId`, `turnId`, `readBindingRef` and `associatedAt`. It contains no socket,
+endpoint, executable, credential or private Source binding.
+
+The publisher validates a bind against the active exact Scheduler allocation
+and the independently configured Environment worker/workspace/root pin. A known
+contradictory current incarnation or explicit actor target is rejected. When the
+worker sample is absent, the association is stored inert; it cannot supply a
+status until a genuinely fresh matching worker observation exists. The carrier
+does not poll for a worker sample or delay its native actor.
+
+`nativeActivityBindings` retains one latest association or exact terminal/conflict
+record per allocation. `associatedAt` orders associations; `observedAt` remains
+the actual carrier event observation time. Exact retries do not retime evidence.
+An exact retirement works without a current worker read. A delayed bind cannot
+revive its tombstone, and an old retirement cannot remove a newer successor.
+Same-time conflicting associations are unusable. Loss of transport or carrier
+custody marks the association unavailable; it does not manufacture a completed
+turn, release the worker or withdraw its Scheduler placement.
+
+The publisher runs stdin, file reads, lock, merge and replacement in the same
+bounded managed self-helper used by the other writers. It accepts at most 8 KiB
+of input and changes only native association state and export metadata. It never
+changes Scheduler coverage, placement/withdrawal records or `schedulerUpdatedAt`.
+Publication failure must preserve the carrier's original stdout, exit and cleanup.
+Carrier activation requires its own maintained implementation and qualification;
+this command does not install a carrier hook or start an actor.
+
+Environment may add `workspaceId` and optional `nativeActivityExecutable` to a
+trusted current-worker receiving binding. The latter is the exact compatible
+installed guest `/nix/store/.../bin/product-worker-codex-server`, supplied after
+ordinary coherent receiving. Publication data cannot choose that executable or
+retarget the context. The collector invokes only the supplied guarded context,
+that immutable executable, and literal `--read-activity`, sending the unchanged
+association values as one JSON line of at most 4096 bytes including its newline.
+
+The existing provider privately checks worker/workspace/root and its verified SDK
+peer before and after fixed read-only calls. Its SDK read has an 8-second/256-KiB
+budget. The collector additionally applies a managed deadline and bounded output.
+Only an exact association echo with `kind: "turn"`, genuine source `observedAt`
+and `inProgress`, `completed`, `failed` or `interrupted` is accepted. Exit 69,
+missing/incompatible pins, changed incarnation/root, withdrawal, ambiguous binding,
+invalid output or cleanup failure never becomes activity. No SDK reply bodies or
+private listener/process information leave the fixed reader.
+
+Accepted reads are separate observer-owned `nativeActivityObservations`, each
+with `station`, `slot`, `requestRef`, the unchanged `association`, `kind`, `status`
+and `observedAt`. An observer-generated `readerBinding` fingerprints the trusted
+worker/workspace/root/immutable-reader configuration used for that observation.
+This is nonsecret cache provenance, never a permission or an input command.
+Cached automatic activity is historical/unknown until THIS refresh has loaded
+a compatible matching trusted pin. Missing, unreadable or changed pins cannot
+make a retained sample current. Original source times remain visible in
+`staleObservations`; no timestamp is fabricated to classify that history.
+Their partial activity coverage is independent of Scheduler's
+coverage and decision clock. Native read failure cutoffs prevent a delayed older
+response from restoring an invalidated sample. New worker/association generations
+do not inherit old status. Superseded association samples are discarded; final
+reader evidence for an exactly ended association can retain its original source
+time under ordinary expiry. An `ended` event without such reader evidence supplies
+no completed status.
+
+Scheduler activity is filtered by Scheduler's own field coverage before union
+with automatic native observations. A pending or ended association without a
+reader observation supplies no activity coverage and cannot re-enable retained
+Scheduler rows whose activity coverage is `none`. Publication and independent
+telemetry/Scheduler readings are emitted before optional pin-file I/O settles.
+
+Metadata and native reads run independently in the existing refresh, with at most
+four managed reads of each kind and eight of each per cycle. Healthy updates reach
+the view while unrelated reads remain pending. Publication merges stay serial and
+atomic; failed scopes are quarantined across subsequent updates in the same cycle.
+All local reader groups settle before the cycle completes. Native cleanup failure
+keeps the final frame incomplete and returns nonzero. There is no new daemon,
+model worker, arbitrary input command, admission service or automatic deployment.

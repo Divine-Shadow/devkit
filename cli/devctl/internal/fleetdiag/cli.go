@@ -133,8 +133,8 @@ func Main(parent context.Context, args []string, stdout, stderr io.Writer, termi
 		batches := (len(stations) + 7) / 8
 		cycleSeconds := batches * (cfg.TimeoutSeconds + 2)
 		// At most eight pinned routes, four at a time, plus bounded file helpers.
-		if cfg.CurrentWorkerBindingsPath != "" && cycleSeconds < 2*(cfg.TimeoutSeconds+2)+6 {
-			cycleSeconds = 2*(cfg.TimeoutSeconds+2) + 6
+		if cfg.CurrentWorkerBindingsPath != "" && cycleSeconds < 2*(cfg.TimeoutSeconds+2)+2*(int(nativeReaderTimeout(time.Duration(cfg.TimeoutSeconds)*time.Second)/time.Second)+2)+6 {
+			cycleSeconds = 2*(cfg.TimeoutSeconds+2) + 2*(int(nativeReaderTimeout(time.Duration(cfg.TimeoutSeconds)*time.Second)/time.Second)+2) + 6
 		}
 		cycle, stop := context.WithTimeout(ctx, time.Duration(cycleSeconds)*time.Second)
 		err := collect(cycle, stations, baseFetch, time.Now, emit, publicationInput)
