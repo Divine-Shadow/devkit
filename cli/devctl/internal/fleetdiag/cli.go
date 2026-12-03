@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"devkit/cli/devctl/internal/fleetmode"
 )
 
 type Config struct {
@@ -23,6 +25,7 @@ type Config struct {
 	FleetModeStations         map[string]string `json:"fleetModeStations,omitempty"`
 	PublicationPath           string            `json:"publicationPath,omitempty"`
 	CurrentWorkerBindingsPath string            `json:"currentWorkerBindingsPath,omitempty"`
+	ProbeExclusions           map[string]string `json:"probeExclusions,omitempty"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -70,19 +73,15 @@ func LoadConfig(path string) (Config, error) {
 // Terminal output refreshes automatically; redirected output is a finite JSONL
 // stream of complete fleet frames. --watch also refreshes redirected output.
 func Main(parent context.Context, args []string, stdout, stderr io.Writer, terminal bool) int {
-	watch := terminal
-	if len(args) > 1 {
-		return cliError(stderr, "usage: devkit fleet-diagnostics [--once|--watch]")
-	}
-	if len(args) == 1 {
-		switch args[0] {
-		case "--once":
-			watch = false
-		case "--watch":
-			watch = true
-		default:
-			return cliError(stderr, "usage: devkit fleet-diagnostics [--once|--watch]")
-		}
+	return mainWithModeCollector(parent, args, stdout, stderr, terminal, collectWithModeGuard)
+}
+
+type modeCycleCollector func(context.Context, []Station, Collector, func() time.Time, func(View) error, *publicationSource, *modeGuard) error
+
+func mainWithModeCollector(parent context.Context, args []string, stdout, stderr io.Writer, terminal bool, collectCycle modeCycleCollector) int {
+	options, err := parseViewOptions(args, terminal)
+	if err != nil {
+		return cliError(stderr, err.Error())
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -96,27 +95,56 @@ func Main(parent context.Context, args []string, stdout, stderr io.Writer, termi
 	if err != nil {
 		return cliError(stderr, "configured fleet inventory unavailable")
 	}
-	stations, err := LoadInventory(inventory)
+	allStations, err := LoadInventory(inventory)
 	inventory.Close()
 	if err != nil {
 		return cliError(stderr, err.Error())
 	}
-	bindings, err := loadStatusBindings(cfg.FleetModeConfigPath, cfg.FleetModeStations, stations)
+	stations, err := selectStations(allStations, options.stations)
 	if err != nil {
 		return cliError(stderr, err.Error())
+	}
+	bindings, err := loadStatusBindings(cfg.FleetModeConfigPath, cfg.FleetModeStations, allStations)
+	if err != nil {
+		return cliError(stderr, err.Error())
+	}
+	for name, reason := range cfg.ProbeExclusions {
+		if !safeName(name) || !boundedText(reason) {
+			return cliError(stderr, "probeExclusions requires known station names and bounded reasons")
+		}
+		if _, err := selectStations(allStations, []string{name}); err != nil {
+			return cliError(stderr, err.Error())
+		}
+	}
+	modeStatePath := ""
+	if cfg.FleetModeConfigPath != "" {
+		modeConfig, err := fleetmode.LoadConfig(cfg.FleetModeConfigPath)
+		if err != nil {
+			return cliError(stderr, err.Error())
+		}
+		if filepath.IsAbs(modeConfig.StatePath) {
+			modeStatePath = modeConfig.StatePath
+		}
 	}
 	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	encode := json.NewEncoder(stdout)
+	var latest View
+	var guard *modeGuard
 	emit := func(view View) error {
-		if !terminal {
+		latest = view
+		if options.format == "snapshot" || options.format == "table" {
+			return nil
+		}
+		if options.format == "stream" {
 			return encode.Encode(view)
 		}
 		return renderTerminal(stdout, view)
 	}
 	baseFetch := LinuxCollector(time.Duration(cfg.TimeoutSeconds)*time.Second, time.Duration(cfg.StaleSeconds)*time.Second, cfg.StationKnownHostsPath)
-	baseFetch = withWindowsStatus(baseFetch, bindings, windowsStatusReader(time.Duration(cfg.TimeoutSeconds)*time.Second))
 	for {
+		guard = newModeGuard(bindings, windowsStatusReader(time.Duration(cfg.TimeoutSeconds)*time.Second), modeStatePath, cfg.ProbeExclusions)
+		fetch := guard.collector(baseFetch)
 		var publicationInput *publicationSource
 		if cfg.PublicationPath != "" {
 			publicationInput = &publicationSource{staleAfter: time.Duration(cfg.StaleSeconds) * time.Second, read: func(ctx context.Context) (*publication, error) {
@@ -125,24 +153,42 @@ func Main(parent context.Context, args []string, stdout, stderr io.Writer, termi
 				return readPublication(readCtx, cfg.PublicationPath)
 			}}
 			if cfg.CurrentWorkerBindingsPath != "" {
-				publicationInput = automaticPublicationSource(cfg, stations)
+				publicationInput = automaticGuardedPublicationSource(cfg, allStations, stations, guard)
 			}
+			publicationInput.nativeAllowed = guard.nativeAllowed
 		}
 		// Eight workers, one queued inventory, one cycle at a time. The cycle bound
 		// includes queued stations and managed SSH termination grace.
 		batches := (len(stations) + 7) / 8
 		cycleSeconds := batches * (cfg.TimeoutSeconds + 2)
+		if len(bindings) > 0 {
+			cycleSeconds = batches*2*(cfg.TimeoutSeconds+2) + 4
+		}
 		// At most eight pinned routes, four at a time, plus bounded file helpers.
 		if cfg.CurrentWorkerBindingsPath != "" && cycleSeconds < 2*(cfg.TimeoutSeconds+2)+2*(int(nativeReaderTimeout(time.Duration(cfg.TimeoutSeconds)*time.Second)/time.Second)+2)+6 {
 			cycleSeconds = 2*(cfg.TimeoutSeconds+2) + 2*(int(nativeReaderTimeout(time.Duration(cfg.TimeoutSeconds)*time.Second)/time.Second)+2) + 6
 		}
+		if cfg.CurrentWorkerBindingsPath != "" && len(bindings) > 0 {
+			cycleSeconds += cfg.TimeoutSeconds + 4
+		}
 		cycle, stop := context.WithTimeout(ctx, time.Duration(cycleSeconds)*time.Second)
-		err := collect(cycle, stations, baseFetch, time.Now, emit, publicationInput)
+		err := collectCycle(cycle, stations, fetch, time.Now, emit, publicationInput, guard)
 		stop()
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		if options.format == "snapshot" {
+			if writeErr := encode.Encode(latest); writeErr != nil {
+				return cliError(stderr, writeErr.Error())
+			}
+		} else if options.format == "table" {
+			if writeErr := renderHealthTable(stdout, latest); writeErr != nil {
+				return cliError(stderr, writeErr.Error())
+			}
+		}
+		// Cleanup failure takes precedence even when joined with the cycle's
+		// normal cancellation/deadline. Watch must never start another cycle.
+		if errors.Is(err, errPublicationCleanup) || (err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)) {
 			return cliError(stderr, err.Error())
 		}
-		if !watch || ctx.Err() != nil {
+		if !options.watch || ctx.Err() != nil {
 			return 0
 		}
 		timer := time.NewTimer(time.Duration(cfg.RefreshSeconds) * time.Second)

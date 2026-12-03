@@ -166,7 +166,7 @@ func TestWindowsStatusIsReadOnlyAndIndependentOfFailedLinuxRoute(t *testing.T) {
 		return failedSSHProbe(emptyRow("drtalos"), "192.0.2.30", time.Now(), "timeout")
 	}
 	read := func(context.Context, fleetmode.Station) statusObservation {
-		return parseWindowsStatus(`{"name":"Talos","hostname":"WINDOWS-TALOS","wslOff":false}`, 0, s, time.Now())
+		return parseWindowsStatus(`{"name":"Talos","hostname":"WINDOWS-TALOS","mode":"compute","restartInhibited":false,"wslOff":false}`, 0, s, time.Now())
 	}
 	row := withWindowsStatus(linux, map[string]fleetmode.Station{"drtalos": s}, read)(ctx, Station{Name: "drtalos"})
 	if row.ConfiguredSSH.Outcome != "timeout" || row.HostObservation.Value != "responding" || row.WSLObservation.Value != "present" || row.Availability.State != "unknown" {

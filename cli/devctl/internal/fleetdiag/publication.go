@@ -96,25 +96,26 @@ type FitSet struct {
 }
 
 type publication struct {
-	generated         time.Time
-	coverage          map[string]PublicationCoverage
-	workers           map[string]CurrentWorker
-	conflicts         map[string]bool
-	placements        map[string]PublishedPlacement
-	withdrawn         map[string]bool
-	activities        []PublishedActivity
-	fits              []PublishedFit
-	failures          map[string]string
-	stationPlacements map[string][]PublishedPlacement
-	stationActivities map[string][]PublishedActivity
-	stationFits       map[string][]PublishedFit
-	prepared          map[string]Row
-	nativeBindings    map[string]nativeBindingRow
-	nativeReads       map[string]nativeReadRecord
-	nativeAutoKeys    map[string]bool
-	nativeCoverage    map[string]bool
-	nativePinKeys     map[WorkerIdentity]string
-	nativeHistory     map[string][]PublishedActivity
+	generated             time.Time
+	coverage              map[string]PublicationCoverage
+	workers               map[string]CurrentWorker
+	conflicts             map[string]bool
+	placements            map[string]PublishedPlacement
+	withdrawn             map[string]bool
+	activities            []PublishedActivity
+	fits                  []PublishedFit
+	failures              map[string]string
+	stationPlacements     map[string][]PublishedPlacement
+	stationActivities     map[string][]PublishedActivity
+	stationFits           map[string][]PublishedFit
+	prepared              map[string]Row
+	preparedWithoutNative map[string]Row
+	nativeBindings        map[string]nativeBindingRow
+	nativeReads           map[string]nativeReadRecord
+	nativeAutoKeys        map[string]bool
+	nativeCoverage        map[string]bool
+	nativePinKeys         map[WorkerIdentity]string
+	nativeHistory         map[string][]PublishedActivity
 }
 
 func boundedText(s string) bool {
@@ -268,9 +269,10 @@ func readRegularBytesCommand(parent context.Context, cmd *exec.Cmd) ([]byte, err
 }
 
 type publicationSource struct {
-	read       func(context.Context) (*publication, error)
-	run        func(context.Context, func(*publication, error)) error
-	staleAfter time.Duration
+	read          func(context.Context) (*publication, error)
+	run           func(context.Context, func(*publication, error)) error
+	staleAfter    time.Duration
+	nativeAllowed func(string) bool
 }
 
 func parsePublication(data []byte, now time.Time) (*publication, error) {
@@ -432,6 +434,7 @@ func (p *publication) prepareIndex(now time.Time) {
 	p.stationActivities = map[string][]PublishedActivity{}
 	p.stationFits = map[string][]PublishedFit{}
 	p.prepared = map[string]Row{}
+	p.preparedWithoutNative = map[string]Row{}
 	nativeActivities := p.prepareNativeActivities(now)
 	activities := make([]PublishedActivity, 0, len(p.activities)+len(nativeActivities))
 	for _, activity := range p.activities {
@@ -487,15 +490,21 @@ func (p *publication) prepareIndex(now time.Time) {
 	}
 	for station := range p.coverage {
 		p.prepared[station] = p.prepareStation(emptyRow(station), now, time.Minute)
+		p.preparedWithoutNative[station] = p.prepareStationWithNative(emptyRow(station), now, time.Minute, false)
 	}
 	for station := range p.nativeCoverage {
 		if _, exists := p.prepared[station]; !exists {
 			p.prepared[station] = p.prepareStation(emptyRow(station), now, time.Minute)
+			p.preparedWithoutNative[station] = p.prepareStationWithNative(emptyRow(station), now, time.Minute, false)
 		}
 	}
 }
 
 func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Duration) Row {
+	return p.prepareStationWithNative(row, now, staleAfter, true)
+}
+
+func (p *publication) prepareStationWithNative(row Row, now time.Time, staleAfter time.Duration, nativeAllowed bool) Row {
 	c, ok := p.coverage[row.Name]
 	if !ok && !p.nativeCoverage[row.Name] {
 		return row
@@ -524,6 +533,11 @@ func (p *publication) prepareStation(row Row, now time.Time, staleAfter time.Dur
 		decisionTimes = append(decisionTimes, decision)
 	}
 	for _, a := range p.stationActivities[row.Name] {
+		// Filter guest-derived providers before joining their timestamps with
+		// independent App observations. The latter keep their own freshness.
+		if !nativeAllowed && a.Provider == "native" {
+			continue
+		}
 		if !a.valid(now) {
 			continue
 		}
@@ -711,7 +725,15 @@ func sortTimed[T any](values []T, times []time.Time) ([]T, []time.Time) {
 // Rendering only looks up this station's immutable prepared values and evaluates
 // freshness from their retained source time. It never scans other stations.
 func (p *publication) apply(row Row, now time.Time, staleAfter time.Duration) Row {
-	prepared, ok := p.prepared[row.Name]
+	return p.applyWithNative(row, now, staleAfter, true)
+}
+
+func (p *publication) applyWithNative(row Row, now time.Time, staleAfter time.Duration, nativeAllowed bool) Row {
+	rows := p.prepared
+	if !nativeAllowed {
+		rows = p.preparedWithoutNative
+	}
+	prepared, ok := rows[row.Name]
 	if !ok {
 		return row
 	}
@@ -722,6 +744,10 @@ func (p *publication) apply(row Row, now time.Time, staleAfter time.Duration) Ro
 }
 
 func publicationEmitter(emit func(View) error, p *publication, readErr error, staleAfter time.Duration) func(View) error {
+	return publicationEmitterWithPolicy(emit, p, readErr, staleAfter, nil)
+}
+
+func publicationEmitterWithPolicy(emit func(View) error, p *publication, readErr error, staleAfter time.Duration, nativeAllowed func(string) bool) func(View) error {
 	return func(v View) error {
 		// Overlay even the initial frame: a slow telemetry probe cannot delay an
 		// independently supplied assignment or activity observation for that row.
@@ -731,7 +757,8 @@ func publicationEmitter(emit func(View) error, p *publication, readErr error, st
 				row.Activity = Unknown("configured observation publication unavailable or invalid")
 				row.Availability = Unknown("configured observation publication unavailable or invalid")
 			} else {
-				row = p.apply(row, v.RefreshedAt, staleAfter)
+				allowed := nativeAllowed == nil || nativeAllowed(row.Name)
+				row = p.applyWithNative(row, v.RefreshedAt, staleAfter, allowed)
 			}
 			v.Stations[i] = row
 		}

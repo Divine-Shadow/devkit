@@ -45,21 +45,26 @@ func (s *observationProjection) replace(value *publication) *publication {
 // Metadata and native readers settle independently; neither runs on telemetry's
 // event loop. Each class has at most four managed subprocess groups.
 func refreshObservations(parent context.Context, initial *publication, bindings []currentWorkerBinding, timeout, stale time.Duration, readWorker currentWorkerReader, writeWorker func(context.Context, workerUpdate) (*publication, error), readNative nativeActivityReader, writeNative func(context.Context, nativeReadUpdate) (*publication, error), emit func(*publication, error)) error {
+	return refreshObservationsWithPolicy(parent, initial, bindings, timeout, stale, readWorker, writeWorker, readNative, writeNative, nil, emit)
+}
+
+func refreshObservationsWithPolicy(parent context.Context, initial *publication, bindings []currentWorkerBinding, timeout, stale time.Duration, readWorker currentWorkerReader, writeWorker func(context.Context, workerUpdate) (*publication, error), readNative nativeActivityReader, writeNative func(context.Context, nativeReadUpdate) (*publication, error), beforeRead func(context.Context, currentWorkerBinding) error, emit func(*publication, error)) error {
 	ctx, cancel := context.WithCancel(parent)
 	var group sync.WaitGroup
 	defer func() { cancel(); group.Wait() }()
 	type event struct {
-		worker *workerUpdate
-		native *nativeReadUpdate
-		done   bool
-		err    error
+		worker  *workerUpdate
+		native  *nativeReadUpdate
+		done    bool
+		err     error
+		skipped bool
 	}
 	events := make(chan event, 18)
 	nativeSlots := make(chan struct{}, 4)
 	group.Add(1)
 	go func() {
 		defer group.Done()
-		err := observeCurrentWorkers(ctx, bindings, timeout, readWorker, func(update workerUpdate) error { events <- event{worker: &update}; return nil })
+		err := observeCurrentWorkersWithPolicy(ctx, bindings, timeout, readWorker, beforeRead, func(update workerUpdate) error { events <- event{worker: &update}; return nil })
 		events <- event{done: true, err: err}
 	}()
 	state := observationProjection{value: initial.withNativePins(bindings, time.Now()), workers: map[WorkerIdentity]bool{}, native: map[string]bool{}, pins: bindings}
@@ -82,6 +87,12 @@ func refreshObservations(parent context.Context, initial *publication, bindings 
 			group.Add(1)
 			go func() {
 				defer group.Done()
+				if beforeRead != nil {
+					if err := beforeRead(ctx, pin); err != nil {
+						events <- event{native: &nativeReadUpdate{Binding: row}, skipped: true, err: err}
+						return
+					}
+				}
 				started := time.Now().UTC().Format(time.RFC3339Nano)
 				var sample nativeReadRecord
 				var err error
@@ -114,6 +125,16 @@ func refreshObservations(parent context.Context, initial *publication, bindings 
 			workersPending = false
 			if result.err != nil {
 				failure = errors.Join(failure, result.err)
+			}
+			continue
+		}
+		if result.skipped {
+			if result.native != nil {
+				nativePending--
+			}
+			if errors.Is(result.err, errPublicationCleanup) {
+				failure = errors.Join(failure, result.err)
+				emit(state.replace(nil), result.err)
 			}
 			continue
 		}
