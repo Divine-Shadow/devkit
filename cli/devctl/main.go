@@ -462,6 +462,9 @@ Environment:
 }
 
 func main() {
+	if handled, code := fleetdiag.PublicationReadMain(os.Args[1:], os.Stdout); handled {
+		os.Exit(code)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "fleet-diagnostics" {
 		os.Exit(fleetdiag.Main(context.Background(), os.Args[2:], os.Stdout, os.Stderr, stdoutIsTTY()))
 	}
