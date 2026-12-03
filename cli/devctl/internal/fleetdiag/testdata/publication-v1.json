@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "devkit/fleet-observations/v1",
+  "generatedAt": "2026-12-03T12:00:00Z",
+  "coverage": [{"station":"fixture-node","assignments":"partial","activity":"partial","availability":"partial"}],
+  "currentWorkers": [{"station":"fixture-node","slot":"1","workerUuid":"fixture-worker","workerGeneration":"fixture-generation","observedAt":"2026-12-03T12:00:00Z","receiptRef":"fixture-current-receiving"}],
+  "placements": [{"station":"fixture-node","slot":"1","workerUuid":"fixture-worker","workerGeneration":"fixture-generation","requestRef":"fixture-request","ticketIds":["bsp-fixture"],"ownerThreadId":"fixture-owner","observedAt":"2026-12-03T12:00:00Z","receiptRef":"fixture-placement","activityTarget":{"provider":"native","target":"fixture-target","threadId":"fixture-thread","turnId":"fixture-turn","readBindingRef":"fixture-qualified-reader"}}],
+  "withdrawals": [],
+  "activities": [{"station":"fixture-node","slot":"1","workerUuid":"fixture-worker","workerGeneration":"fixture-generation","requestRef":"fixture-request","provider":"native","target":"fixture-target","threadId":"fixture-thread","turnId":"fixture-turn","readBindingRef":"fixture-qualified-reader","kind":"turn","status":"inProgress","observedAt":"2026-12-03T12:00:00Z"}],
+  "availability": [{"station":"fixture-node","slot":"1","workerUuid":"fixture-worker","workerGeneration":"fixture-generation","workload":"fixture-workload","scope":"fixture-demand-only","fit":"fits","observedAt":"2026-12-03T12:00:00Z","receiptRef":"fixture-fit"}]
+}

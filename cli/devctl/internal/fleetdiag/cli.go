@@ -21,6 +21,7 @@ type Config struct {
 	StaleSeconds          int               `json:"staleSeconds"`
 	FleetModeConfigPath   string            `json:"fleetModeConfigPath,omitempty"`
 	FleetModeStations     map[string]string `json:"fleetModeStations,omitempty"`
+	PublicationPath       string            `json:"publicationPath,omitempty"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -54,6 +55,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.FleetModeConfigPath != "" && !filepath.IsAbs(cfg.FleetModeConfigPath) {
 		return cfg, fmt.Errorf("fleetModeConfigPath must be absolute")
+	}
+	if cfg.PublicationPath != "" && !filepath.IsAbs(cfg.PublicationPath) {
+		return cfg, fmt.Errorf("publicationPath must be absolute")
 	}
 	return cfg, nil
 }
@@ -106,14 +110,22 @@ func Main(parent context.Context, args []string, stdout, stderr io.Writer, termi
 		}
 		return renderTerminal(stdout, view)
 	}
-	fetch := LinuxCollector(time.Duration(cfg.TimeoutSeconds)*time.Second, time.Duration(cfg.StaleSeconds)*time.Second, cfg.StationKnownHostsPath)
-	fetch = withWindowsStatus(fetch, bindings, windowsStatusReader(time.Duration(cfg.TimeoutSeconds)*time.Second))
+	baseFetch := LinuxCollector(time.Duration(cfg.TimeoutSeconds)*time.Second, time.Duration(cfg.StaleSeconds)*time.Second, cfg.StationKnownHostsPath)
+	baseFetch = withWindowsStatus(baseFetch, bindings, windowsStatusReader(time.Duration(cfg.TimeoutSeconds)*time.Second))
 	for {
+		var publicationInput *publicationSource
+		if cfg.PublicationPath != "" {
+			publicationInput = &publicationSource{staleAfter: time.Duration(cfg.StaleSeconds) * time.Second, read: func(ctx context.Context) (*publication, error) {
+				readCtx, stop := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSeconds)*time.Second)
+				defer stop()
+				return readPublication(readCtx, cfg.PublicationPath)
+			}}
+		}
 		// Eight workers, one queued inventory, one cycle at a time. The cycle bound
 		// includes queued stations and managed SSH termination grace.
 		batches := (len(stations) + 7) / 8
 		cycle, stop := context.WithTimeout(ctx, time.Duration(batches*(cfg.TimeoutSeconds+2))*time.Second)
-		err := Collect(cycle, stations, fetch, time.Now, emit)
+		err := collect(cycle, stations, baseFetch, time.Now, emit, publicationInput)
 		stop()
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 			return cliError(stderr, err.Error())
@@ -136,7 +148,7 @@ func renderTerminal(stdout io.Writer, view View) error {
 		return err
 	}
 	for _, r := range view.Stations {
-		if _, err := fmt.Fprintf(stdout, "%s  host=%s  WSL=%s\n  configured SSH=%s/%s endpoint=%q host-key-alias=%q  memory=%s  disk=%s\n  availability=%s; Beads=%s; turn=%s\n", r.Name, observationLabel(r.HostObservation), observationLabel(r.WSLObservation), r.ConfiguredSSH.String(), r.ConfiguredSSH.Outcome, r.ConfiguredSSH.Endpoint, r.ConfiguredSSH.HostKeyAlias, r.Memory.String(), r.Disk.String(), r.Availability.State, r.Assignments.State, r.Activity.State); err != nil {
+		if _, err := fmt.Fprintf(stdout, "%s  host=%s  WSL=%s\n  configured SSH=%s/%s endpoint=%q host-key-alias=%q  memory=%s  disk=%s\n  availability=%s; Beads=%s; turn=%s\n", r.Name, observationLabel(r.HostObservation), observationLabel(r.WSLObservation), r.ConfiguredSSH.String(), r.ConfiguredSSH.Outcome, r.ConfiguredSSH.Endpoint, r.ConfiguredSSH.HostKeyAlias, r.Memory.String(), r.Disk.String(), publicationSummary(r.Availability), publicationSummary(r.Assignments), publicationSummary(r.Activity)); err != nil {
 			return err
 		}
 		if r.Memory.Value != nil {

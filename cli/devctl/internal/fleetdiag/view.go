@@ -4,6 +4,7 @@ package fleetdiag
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -133,6 +134,9 @@ type Collector func(context.Context, Station) Row
 // Slow stations cannot delay fast results. All workers share the enclosing deadline;
 // adapters must settle their subprocesses when that context is cancelled.
 func Collect(ctx context.Context, stations []Station, fetch Collector, now func() time.Time, emit func(View) error) error {
+	return collect(ctx, stations, fetch, now, emit, nil)
+}
+func collect(ctx context.Context, stations []Station, fetch Collector, now func() time.Time, emit func(View) error, source *publicationSource) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	rows := make([]Row, len(stations))
@@ -140,12 +144,37 @@ func Collect(ctx context.Context, stations []Station, fetch Collector, now func(
 		rows[i] = emptyRow(s.Name)
 		rows[i].ConfiguredSSH.Endpoint = s.Host
 	}
+	type publicationResult struct {
+		value *publication
+		err   error
+	}
+	var projection *publication
+	var publicationErr error
+	publicationPending := source != nil
+	publicationAnswers := make(chan publicationResult, 1)
+	var publicationSettled sync.WaitGroup
 	publish := func(complete bool) error {
-		return emit(View{RefreshedAt: now().UTC(), Complete: complete, Stations: append([]Row(nil), rows...)})
+		view := View{RefreshedAt: now().UTC(), Complete: complete && !errors.Is(publicationErr, errPublicationCleanup), Stations: append([]Row(nil), rows...)}
+		if source != nil {
+			if publicationPending {
+				publicationErr = fmt.Errorf("awaiting bounded observation publication")
+			}
+			return publicationEmitter(emit, projection, publicationErr, source.staleAfter)(view)
+		}
+		return emit(view)
 	}
 	if err := publish(false); err != nil {
 		return err
 	}
+	if source != nil {
+		publicationSettled.Add(1)
+		go func() {
+			defer publicationSettled.Done()
+			p, err := source.read(ctx)
+			publicationAnswers <- publicationResult{p, err}
+		}()
+	}
+	defer func() { cancel(); publicationSettled.Wait() }()
 	type result struct {
 		index int
 		row   Row
@@ -182,11 +211,22 @@ func Collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			}
 		}
 	}()
-	for left := len(stations); left > 0; {
+	for left := len(stations); left > 0 || publicationPending; {
 		select {
 		case a := <-answers:
 			rows[a.index] = a.row
 			left--
+			if left == 0 && !publicationPending {
+				cancel()
+				settled.Wait()
+			}
+			if err := publish(left == 0 && !publicationPending); err != nil {
+				return err
+			}
+		case result := <-publicationAnswers:
+			projection, publicationErr = result.value, result.err
+			publicationPending = false
+			publicationSettled.Wait()
 			if left == 0 {
 				cancel()
 				settled.Wait()
@@ -197,6 +237,12 @@ func Collect(ctx context.Context, stations []Station, fetch Collector, now func(
 		case <-ctx.Done():
 			cancel()
 			settled.Wait()
+			publicationSettled.Wait()
+			if publicationPending {
+				result := <-publicationAnswers
+				projection, publicationErr = result.value, result.err
+				publicationPending = false
+			}
 			for len(answers) > 0 {
 				a := <-answers
 				rows[a.index] = a.row
@@ -213,8 +259,14 @@ func Collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			if err := publish(true); err != nil {
 				return err
 			}
+			if errors.Is(publicationErr, errPublicationCleanup) {
+				return publicationErr
+			}
 			return ctx.Err()
 		}
+	}
+	if errors.Is(publicationErr, errPublicationCleanup) {
+		return publicationErr
 	}
 	return nil
 }

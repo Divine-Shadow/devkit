@@ -128,6 +128,16 @@ control tokens are read or displayed. This first collector does not claim comple
 business-assignment/activity coverage; those adapters require their actual public
 producer contracts.
 
+An optional absolute `publicationPath` now accepts Scheduler's explicit
+[versioned observation publication](fleet-observations-v1.md) for verified ticket
+placements, generation-matched App/native observations and scoped fit. It is a
+local regular JSON file, read once per refresh, bounded to 2 MiB. There is no
+automatic writer or new App bridge. Missing/invalid optional data leaves those
+fields unknown while Linux/Windows sampling continues. Export time never renews
+source times; partial or empty coverage never proves idle or available. Use actual
+Scheduler/Environment receiving and supported observations, not example fixtures,
+for live coverage.
+
 Collection runs at most eight station readers at a time. A mapped reader runs
 its Windows and Linux probes concurrently, at most sixteen bounded SSH processes
 overall; it joins both before settlement. Each SSH read has a
