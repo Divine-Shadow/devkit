@@ -16,6 +16,12 @@ func TestPayloadReceiverVerificationHelperProcess(t *testing.T) {
 	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "__payload-receiver-test" {
 		return
 	}
+	// This marker is only understood by the owned test process. Keep the
+	// production helper's output and environment contract unchanged.
+	if _, err := inspectImmutableReceiver(os.Args[len(os.Args)-1]); err != nil {
+		fmt.Fprintf(os.Stderr, "FLEET_FIXTURE_INSPECTION: %v\n", err)
+		os.Exit(1)
+	}
 	_, code := HostReceiverQualificationMain([]string{payloadReceiverQualificationArgument, os.Args[len(os.Args)-1]}, os.Stdout)
 	os.Exit(code)
 }
@@ -42,9 +48,24 @@ func TestHostReceiverImmutableArtifactIsQualifiedBeforeUse(t *testing.T) {
 	b := payloadFixtureBinding()
 	b.ReaderPath = path
 	b.ReceiverSHA256 = fmt.Sprintf("%x", sha256.Sum256(content))
-	got, err := qualifyHostReceiverCommand(context.Background(), b, payloadQualificationCommand(t, path))
+	// Preserve the first native inspection stage in portable sandbox failures.
+	// This does not relax the root-owned immutable receiver contract.
+	if _, inspectErr := inspectImmutableReceiver(path); inspectErr != nil {
+		t.Fatalf("declared tool inspection failed before helper: %v", inspectErr)
+	}
+	command := payloadQualificationCommand(t, path)
+	got, err := qualifyHostReceiverCommand(context.Background(), b, command)
 	if err != nil || got != path {
-		t.Fatal("declared immutable tool metadata did not qualify", got, err)
+		stage := "no fixed test-helper inspection report"
+		if output, ok := command.Stderr.(*probeOutput); ok {
+			for _, line := range strings.Split(string(output.data), "\n") {
+				if strings.HasPrefix(line, "FLEET_FIXTURE_INSPECTION: ") && len(line) <= 220 {
+					stage = line
+					break
+				}
+			}
+		}
+		t.Fatalf("declared immutable tool helper did not qualify: result=%q error=%v process=%v stage=%s", got, err, command.ProcessState, stage)
 	}
 	b.ReceiverSHA256 = strings.Repeat("0", 64)
 	if _, err := qualifyHostReceiverCommand(context.Background(), b, payloadQualificationCommand(t, path)); err == nil {
