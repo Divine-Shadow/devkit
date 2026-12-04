@@ -32,6 +32,9 @@ type modeGateEntry struct {
 // One per refresh. The same bounded Windows-only read gates station telemetry,
 // worker metadata and native status. Renderers never start a read.
 type modeGuard struct {
+	unmappedPolicy    func(context.Context, string) error
+	unmappedMu        sync.Mutex
+	unmappedAllowed   map[string]bool
 	bindings          map[string]fleetmode.Station
 	read              statusReader
 	readFile          func(context.Context, string) ([]byte, error)
@@ -89,6 +92,18 @@ func (g *modeGuard) loadIntent(ctx context.Context) {
 func (g *modeGuard) check(ctx context.Context, name string) modeDecision {
 	entry := g.entries[name]
 	if entry == nil {
+		if g.unmappedPolicy != nil {
+			err := g.unmappedPolicy(ctx, name)
+			g.unmappedMu.Lock()
+			if g.unmappedAllowed == nil {
+				g.unmappedAllowed = map[string]bool{}
+			}
+			g.unmappedAllowed[name] = err == nil
+			g.unmappedMu.Unlock()
+			if err != nil {
+				return modeDecision{reason: "fixed host collection policy unconfirmed or Windows guard missing"}
+			}
+		}
 		return modeDecision{allowed: true}
 	}
 	owner := false
@@ -156,6 +171,19 @@ func (g *modeGuard) allowed(ctx context.Context, name string) error {
 	return ctx.Err()
 }
 
+// Host policy is supplied independently with the qualified fixed receiver.
+// Absence of a Windows mapping never converts a guarded station into Linux-only.
+func (g *modeGuard) allowedPayload(ctx context.Context, b hostPayloadBinding) error {
+	if b.StationPolicy == "windows-guarded" {
+		if _, mapped := g.bindings[b.Station]; !mapped {
+			return fmt.Errorf("%w: Windows-only policy observation is not configured", errCollectionSuppressed)
+		}
+	} else if b.StationPolicy != "linux-only" {
+		return fmt.Errorf("%w: host collection policy unverified", errCollectionSuppressed)
+	}
+	return g.allowed(ctx, b.Station)
+}
+
 func (g *modeGuard) beforeRead(ctx context.Context, pin currentWorkerBinding) error {
 	return g.allowed(ctx, pin.Station)
 }
@@ -163,6 +191,11 @@ func (g *modeGuard) beforeRead(ctx context.Context, pin currentWorkerBinding) er
 func (g *modeGuard) nativeAllowed(name string) bool {
 	entry := g.entries[name]
 	if entry == nil {
+		if g.unmappedPolicy != nil {
+			g.unmappedMu.Lock()
+			defer g.unmappedMu.Unlock()
+			return g.unmappedAllowed[name]
+		}
 		return true
 	}
 	entry.mu.Lock()
@@ -175,7 +208,7 @@ func (g *modeGuard) decorate(row Row, decision modeDecision) Row {
 		row.HostObservation, row.WSLObservation = decision.observation.host, decision.observation.wsl
 		row.ModeIntent, row.RestartInhibition = decision.observation.intent, decision.observation.inhibition
 	}
-	if _, guarded := g.entries[row.Name]; guarded {
+	if _, guarded := g.entries[row.Name]; guarded || g.unmappedPolicy != nil {
 		value := "allowed"
 		if !decision.allowed {
 			value = "suppressed"
@@ -240,7 +273,10 @@ func (g *modeGuard) cleanupFailed() bool {
 }
 
 func collectWithModeGuard(ctx context.Context, stations []Station, fetch Collector, now func() time.Time, emit func(View) error, source *publicationSource, guard *modeGuard) error {
-	err := collect(ctx, stations, fetch, now, func(view View) error { return emit(guard.mask(view)) }, source)
+	return collectWithPayloadModeGuard(ctx, stations, fetch, now, emit, source, guard, nil)
+}
+func collectWithPayloadModeGuard(ctx context.Context, stations []Station, fetch Collector, now func() time.Time, emit func(View) error, source *publicationSource, guard *modeGuard, payload *payloadSource) error {
+	err := collectSources(ctx, stations, fetch, now, func(view View) error { return emit(guard.mask(view)) }, source, payload)
 	if guard.cleanupFailed() {
 		return errors.Join(err, errPublicationCleanup)
 	}

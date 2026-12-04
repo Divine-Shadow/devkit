@@ -317,3 +317,7 @@ The API definitions are [PERFORMANCE_INFORMATION](https://learn.microsoft.com/en
 [pagefile runtime usage](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pagefileusage),
 [configured pagefile settings](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pagefilesetting),
 and [volume space counters](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw).
+
+Optional host-side payload cgroup counters use a separately qualified fixed HOST
+receiver. See [fixed host payload memory](fleet-payload-memory.md) for the wire,
+policy and cleanup contract; absent serving routes remain unknown.

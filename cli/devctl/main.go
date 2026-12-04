@@ -462,6 +462,9 @@ Environment:
 }
 
 func main() {
+	if handled, code := fleetdiag.HostReceiverQualificationMain(os.Args[1:], os.Stdout); handled {
+		os.Exit(code)
+	}
 	if handled, code := fleetdiag.PublicationReadMain(os.Args[1:], os.Stdout); handled {
 		os.Exit(code)
 	}
