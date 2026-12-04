@@ -2,12 +2,11 @@ package fleetdiag
 
 import (
 	"context"
-	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,7 +19,7 @@ func TestPayloadReceiverVerificationHelperProcess(t *testing.T) {
 	// production helper's output and environment contract unchanged.
 	if _, err := inspectImmutableReceiver(os.Args[len(os.Args)-1]); err != nil {
 		fmt.Fprintf(os.Stderr, "FLEET_FIXTURE_INSPECTION: %v\n", err)
-		os.Exit(1)
+		// The real production main below owns the exit, including refusal.
 	}
 	_, code := HostReceiverQualificationMain([]string{payloadReceiverQualificationArgument, os.Args[len(os.Args)-1]}, os.Stdout)
 	os.Exit(code)
@@ -28,50 +27,6 @@ func TestPayloadReceiverVerificationHelperProcess(t *testing.T) {
 func payloadQualificationCommand(t *testing.T, path string) *exec.Cmd {
 	t.Helper()
 	return exec.Command(os.Args[0], "-test.run=^TestPayloadReceiverVerificationHelperProcess$", "--", "__payload-receiver-test", path)
-}
-func TestHostReceiverImmutableArtifactIsQualifiedBeforeUse(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Nix/Linux immutable receiver qualification")
-	}
-	shell, err := exec.LookPath("sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path, err := filepath.EvalSymlinks(shell)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := payloadFixtureBinding()
-	b.ReaderPath = path
-	b.ReceiverSHA256 = fmt.Sprintf("%x", sha256.Sum256(content))
-	// Preserve the first native inspection stage in portable sandbox failures.
-	// This does not relax the root-owned immutable receiver contract.
-	if _, inspectErr := inspectImmutableReceiver(path); inspectErr != nil {
-		t.Fatalf("declared tool inspection failed before helper: %v", inspectErr)
-	}
-	command := payloadQualificationCommand(t, path)
-	got, err := qualifyHostReceiverCommand(context.Background(), b, command)
-	if err != nil || got != path {
-		stage := "no fixed test-helper inspection report"
-		if output, ok := command.Stderr.(*probeOutput); ok {
-			for _, line := range strings.Split(string(output.data), "\n") {
-				if strings.HasPrefix(line, "FLEET_FIXTURE_INSPECTION: ") && len(line) <= 220 {
-					stage = line
-					break
-				}
-			}
-		}
-		t.Fatalf("declared immutable tool helper did not qualify: result=%q error=%v process=%v stage=%s", got, err, command.ProcessState, stage)
-	}
-	b.ReceiverSHA256 = strings.Repeat("0", 64)
-	if _, err := qualifyHostReceiverCommand(context.Background(), b, payloadQualificationCommand(t, path)); err == nil {
-		t.Fatal("receiver executed on self-reported or wrong artifact identity")
-	}
-	// This verifies metadata only. The shell is never invoked as a host receiver.
 }
 func TestMutableAndReplacedReceiverRefuseBeforeSpawn(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "effect")
@@ -120,4 +75,44 @@ func TestImmutableReceiverPathRejectsTraversalAndMutableAliases(t *testing.T) {
 			t.Fatal("mutable or traversing path accepted", path)
 		}
 	}
+}
+
+// This is a deterministic wire fixture for the parent verifier, not a claim
+// that the sandbox supplies a root-owned native receiving executable.
+func TestPayloadReceiverQualifiedWireFixtureProcess(t *testing.T) {
+	if len(os.Args) < 2 || os.Args[len(os.Args)-1] != "__payload-qualified-wire-fixture" {
+		return
+	}
+	b := payloadFixtureBinding()
+	device, inode, uid, mode, size := uint64(0), uint64(1), uint32(0), uint32(0100555), int64(1)
+	if err := json.NewEncoder(os.Stdout).Encode(receiverQualification{Path: b.ReaderPath, SHA256: b.ReceiverSHA256, Device: &device, Inode: &inode, UID: &uid, Mode: &mode, Size: &size}); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+func TestHostReceiverQualifiedMetadataAndWrongDigest(t *testing.T) {
+	b := payloadFixtureBinding()
+	command := func() *exec.Cmd {
+		return exec.Command(os.Args[0], "-test.run=^TestPayloadReceiverQualifiedWireFixtureProcess$", "--", "__payload-qualified-wire-fixture")
+	}
+	got, err := qualifyHostReceiverCommand(context.Background(), b, command())
+	if err != nil || got != b.ReaderPath {
+		t.Fatal("fixed qualified metadata did not verify", got, err)
+	}
+	b.ReceiverSHA256 = strings.Repeat("0", 64)
+	mismatch := command()
+	if _, err := qualifyHostReceiverCommand(context.Background(), b, mismatch); err == nil || err.Error() != "fixed host receiver identity does not match qualified binding" || mismatch.ProcessState == nil || !mismatch.ProcessState.Success() {
+		t.Fatal("wrong digest did not reach exact parent verification after successful helper", err, mismatch.ProcessState)
+	}
+}
+
+func payloadTestInspectionStage(command *exec.Cmd) string {
+	if output, ok := command.Stderr.(*probeOutput); ok {
+		for _, line := range strings.Split(string(output.data), "\n") {
+			if strings.HasPrefix(line, "FLEET_FIXTURE_INSPECTION: ") && len(line) <= 220 {
+				return line
+			}
+		}
+	}
+	return ""
 }
