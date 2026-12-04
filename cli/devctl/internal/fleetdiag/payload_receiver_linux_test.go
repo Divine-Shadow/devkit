@@ -3,7 +3,9 @@ package fleetdiag
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,16 +58,34 @@ func TestHostReceiverImmutableArtifactIsQualifiedBeforeUse(t *testing.T) {
 		t.Fatalf("declared root-owned tool inspection failed before helper: %v", inspectionErr)
 	}
 	if err != nil || got != path {
-		stage := "no fixed test-helper inspection report"
-		if output, ok := command.Stderr.(*probeOutput); ok {
-			for _, line := range strings.Split(string(output.data), "\n") {
-				if strings.HasPrefix(line, "FLEET_FIXTURE_INSPECTION: ") && len(line) <= 220 {
-					stage = line
-					break
-				}
-			}
-		}
+		stage := payloadTestInspectionStage(command)
 		t.Fatalf("declared root-owned tool helper did not qualify: result=%q error=%v process=%v stage=%s", got, err, command.ProcessState, stage)
 	}
 	// The fixture verifies metadata only; it never executes a host receiver.
+}
+
+func TestPayloadReceiverDiagnosticChannelHelperProcess(t *testing.T) {
+	if len(os.Args) < 2 || os.Args[len(os.Args)-1] != "__payload-stage-channel" {
+		return
+	}
+	diagnostic := os.NewFile(3, "fixture-inspection-stage")
+	if diagnostic == nil {
+		os.Exit(2)
+	}
+	if _, err := io.WriteString(diagnostic, "FLEET_FIXTURE_INSPECTION: fixture-channel"); err != nil {
+		os.Exit(2)
+	}
+	if err := diagnostic.Close(); err != nil {
+		os.Exit(2)
+	}
+	fmt.Fprintln(os.Stderr, "unrelated managed stderr")
+	os.Exit(7)
+}
+func TestPayloadReceiverInspectionMarkerSurvivesManagedPipes(t *testing.T) {
+	command := payloadQualificationCommand(t, "unused-fixture-path")
+	command.Args = []string{os.Args[0], "-test.run=^TestPayloadReceiverDiagnosticChannelHelperProcess$", "--", "__payload-stage-channel"}
+	result := capturePayloadCommand(context.Background(), command)
+	if errors.Is(result.err, errPublicationCleanup) || result.code != 7 || command.ProcessState == nil || command.ProcessState.ExitCode() != 7 || payloadTestInspectionStage(command) != "FLEET_FIXTURE_INSPECTION: fixture-channel" {
+		t.Fatal("owned diagnostic channel lost when managed runner replaces stdout/stderr", result.code, command.ProcessState)
+	}
 }

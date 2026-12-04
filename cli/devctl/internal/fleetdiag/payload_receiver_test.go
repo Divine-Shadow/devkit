@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,18 +16,37 @@ func TestPayloadReceiverVerificationHelperProcess(t *testing.T) {
 	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "__payload-receiver-test" {
 		return
 	}
-	// This marker is only understood by the owned test process. Keep the
-	// production helper's output and environment contract unchanged.
-	if _, err := inspectImmutableReceiver(os.Args[len(os.Args)-1]); err != nil {
-		fmt.Fprintf(os.Stderr, "FLEET_FIXTURE_INSPECTION: %v\n", err)
-		// The real production main below owns the exit, including refusal.
+	// The owned test descriptor is independent of managed stdout/stderr pipes.
+	diagnostic := os.NewFile(3, "fixture-inspection-stage")
+	if diagnostic == nil {
+		os.Exit(2)
 	}
+	if _, err := inspectImmutableReceiver(os.Args[len(os.Args)-1]); err != nil {
+		message := fmt.Sprintf("FLEET_FIXTURE_INSPECTION: %v", err)
+		if len(message) > 220 {
+			message = "FLEET_FIXTURE_INSPECTION: invalid inspection diagnostic"
+		}
+		if _, err := io.WriteString(diagnostic, message); err != nil {
+			os.Exit(2)
+		}
+	}
+	if err := diagnostic.Close(); err != nil {
+		os.Exit(2)
+	}
+	// The real production main below owns the exit, including refusal.
 	_, code := HostReceiverQualificationMain([]string{payloadReceiverQualificationArgument, os.Args[len(os.Args)-1]}, os.Stdout)
 	os.Exit(code)
 }
 func payloadQualificationCommand(t *testing.T, path string) *exec.Cmd {
 	t.Helper()
-	return exec.Command(os.Args[0], "-test.run=^TestPayloadReceiverVerificationHelperProcess$", "--", "__payload-receiver-test", path)
+	diagnostic, err := os.CreateTemp(t.TempDir(), "fixture-inspection-stage-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = diagnostic.Close() })
+	command := exec.Command(os.Args[0], "-test.run=^TestPayloadReceiverVerificationHelperProcess$", "--", "__payload-receiver-test", path)
+	command.ExtraFiles = []*os.File{diagnostic}
+	return command
 }
 func TestMutableAndReplacedReceiverRefuseBeforeSpawn(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "effect")
@@ -107,12 +127,20 @@ func TestHostReceiverQualifiedMetadataAndWrongDigest(t *testing.T) {
 }
 
 func payloadTestInspectionStage(command *exec.Cmd) string {
-	if output, ok := command.Stderr.(*probeOutput); ok {
-		for _, line := range strings.Split(string(output.data), "\n") {
-			if strings.HasPrefix(line, "FLEET_FIXTURE_INSPECTION: ") && len(line) <= 220 {
-				return line
-			}
-		}
+	if len(command.ExtraFiles) != 1 {
+		return ""
+	}
+	diagnostic := command.ExtraFiles[0]
+	if _, err := diagnostic.Seek(0, io.SeekStart); err != nil {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(diagnostic, 221))
+	if err != nil || len(data) > 220 {
+		return ""
+	}
+	stage := string(data)
+	if strings.HasPrefix(stage, "FLEET_FIXTURE_INSPECTION: ") {
+		return stage
 	}
 	return ""
 }
