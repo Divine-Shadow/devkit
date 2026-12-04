@@ -105,10 +105,14 @@ func windowsStatusReader(timeout time.Duration) statusReader {
 }
 
 func windowsStatusArguments(station fleetmode.Station) ([]string, error) {
+	return windowsAgentArguments(station, "status")
+}
+
+func windowsAgentArguments(station fleetmode.Station, verb string) ([]string, error) {
 	if !validTrustPath(station.KnownHostsFile) {
 		return nil, fmt.Errorf("invalid enrolled Windows trust path")
 	}
-	args, err := fleetmode.SSHArguments(station, "status")
+	args, err := fleetmode.SSHArguments(station, verb)
 	if err != nil {
 		return nil, err
 	}

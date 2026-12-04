@@ -23,16 +23,17 @@ type Station struct {
 }
 
 type Reading struct {
-	State        string     `json:"state"`
-	Source       string     `json:"source,omitempty"`
-	SampledAt    *time.Time `json:"sampledAt,omitempty"`
-	Detail       string     `json:"detail,omitempty"`
-	Value        any        `json:"value,omitempty"`
-	ObservedAt   *time.Time `json:"observedAt,omitempty"`
-	VerifiedAt   *time.Time `json:"verifiedAt,omitempty"`
-	Endpoint     string     `json:"endpoint,omitempty"`
-	Outcome      string     `json:"outcome,omitempty"`
-	HostKeyAlias string     `json:"hostKeyAlias,omitempty"`
+	resourceStaleAfter time.Duration
+	State              string     `json:"state"`
+	Source             string     `json:"source,omitempty"`
+	SampledAt          *time.Time `json:"sampledAt,omitempty"`
+	Detail             string     `json:"detail,omitempty"`
+	Value              any        `json:"value,omitempty"`
+	ObservedAt         *time.Time `json:"observedAt,omitempty"`
+	VerifiedAt         *time.Time `json:"verifiedAt,omitempty"`
+	Endpoint           string     `json:"endpoint,omitempty"`
+	Outcome            string     `json:"outcome,omitempty"`
+	HostKeyAlias       string     `json:"hostKeyAlias,omitempty"`
 }
 
 type Row struct {
@@ -50,6 +51,7 @@ type Row struct {
 	Assignments       Reading `json:"assignments"`
 	Activity          Reading `json:"activity"`
 	SourceProcess     Reading `json:"sourceProcess"`
+	WindowsResources  Reading `json:"windowsResources"`
 }
 
 type View struct {
@@ -73,6 +75,7 @@ func emptyRow(name string) Row {
 		Assignments: Unknown("no aggregate Beads station-assignment contract supplied"),
 		Activity:    Unknown("App thread status has no supplied station mapping or CLI adapter")}
 	row.SourceProcess = Unknown("no maintained Source/process adapter supplied; native activity is independently scoped to its exact provider/thread/turn")
+	row.WindowsResources = Unknown("no maintained Windows resource adapter bound")
 	row.Reachability.Source = "SSH hostname-bound Linux observation"
 	row.ConfiguredSSH.Source = "configured Linux SSH probe"
 	row.ConfiguredSSH.Outcome = "pending"
@@ -167,6 +170,9 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 	var publicationSettled sync.WaitGroup
 	publish := func(complete bool) error {
 		view := View{RefreshedAt: now().UTC(), Complete: complete && publicationFatal == nil, Stations: append([]Row(nil), rows...)}
+		for i := range view.Stations {
+			view.Stations[i].WindowsResources = ageWindowsResourceReading(view.Stations[i].WindowsResources, view.RefreshedAt)
+		}
 		if source != nil {
 			if publicationPending && projection == nil && publicationErr == nil {
 				publicationErr = fmt.Errorf("awaiting bounded observation publication")

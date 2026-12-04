@@ -43,14 +43,34 @@ func runAgentWithOps(ctx context.Context, mode string, cfg AgentConfig, ops Agen
 	started := time.Now()
 	result := StationResult{Name: cfg.Name, Mode: mode}
 	finish := func() StationResult { result.ElapsedMillis = time.Since(started).Milliseconds(); return result }
-	if mode != "vr" && mode != "status" {
-		result.Error = "agent supports vr or status"
+	if mode != "vr" && mode != "status" && mode != "resources" {
+		result.Error = "agent supports vr, status or resources"
 		return finish()
 	}
 	host, err := ops.Hostname()
 	result.Hostname = host
 	if err != nil || !strings.EqualFold(host, cfg.ExpectedHostname) {
 		result.Error = "station hostname does not match its installed configuration"
+		return finish()
+	}
+	if mode == "resources" {
+		observer, ok := ops.(interface {
+			ObserveResources(context.Context) WindowsResources
+		})
+		if !ok {
+			result.Error = "Windows resource observation is unavailable"
+			return finish()
+		}
+		value := observer.ObserveResources(ctx)
+		verified, err := ops.Hostname()
+		if err != nil || !strings.EqualFold(verified, host) {
+			result.Error = "station hostname changed during resource observation"
+			return finish()
+		}
+		result.Resources = &value
+		if value.CleanupFailed {
+			result.Error = "Windows resource helper cleanup is unconfirmed"
+		}
 		return finish()
 	}
 	ctx, cancel := context.WithTimeout(ctx, AgentBudget)
