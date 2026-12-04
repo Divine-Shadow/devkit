@@ -32,6 +32,7 @@ type PagefileUsage struct {
 }
 
 type BackingVolume struct {
+	Diagnostic             *ResourceDiagnostic  `json:"diagnostic,omitempty"`
 	Kind                   string               `json:"kind"`
 	ConfiguredPath         string               `json:"configuredPath,omitempty"`
 	BindingSource          string               `json:"bindingSource"`

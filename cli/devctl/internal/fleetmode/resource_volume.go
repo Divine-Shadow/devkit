@@ -11,46 +11,81 @@ type resourceVolumeOps struct {
 	localVolume func(string) string
 	open        func(string) (resourceVolumeHandle, bool)
 	counters    func(string) (uint64, uint64, uint64, bool)
+	failed      func(string)
 }
 
-// The pre-open local classification and retained-handle identity are separate
-// requirements. Only the retained handle's GUID is allowed to select counters.
+// Identity checks are unchanged. Failure reporting stops at the first failed
+// operation, before any later native call can obscure its diagnostic.
 func readBoundResourceVolume(path string, ops resourceVolumeOps) (string, uint64, uint64, uint64, bool) {
+	fail := func(stage string) (string, uint64, uint64, uint64, bool) {
+		if ops.failed != nil {
+			ops.failed(stage)
+		}
+		return "", 0, 0, 0, false
+	}
 	expected := volumeGUIDRoot(ops.localVolume(path))
 	if expected == "" {
-		return "", 0, 0, 0, false
+		return fail("resolve_volume")
 	}
 	handle, ok := ops.open(path)
 	if !ok {
-		return "", 0, 0, 0, false
+		return fail("open_retained_file")
 	}
 	defer handle.Close()
 	before, ok := handle.Identity()
 	if !ok {
-		return "", 0, 0, 0, false
+		return fail("retained_identity")
 	}
 	actual := volumeGUIDRoot(handle.VolumeGUID())
-	if actual == "" || !strings.EqualFold(actual, expected) {
-		return "", 0, 0, 0, false
+	if actual == "" {
+		return fail("retained_volume")
+	}
+	if !strings.EqualFold(actual, expected) {
+		return fail("retained_volume_mismatch")
 	}
 	available, total, free, ok := ops.counters(actual)
-	after, valid := handle.Identity()
-	if !ok || !valid || before != after || !strings.EqualFold(volumeGUIDRoot(handle.VolumeGUID()), actual) {
-		return "", 0, 0, 0, false
+	if !ok {
+		return fail("volume_counter")
 	}
-	// A retained handle survives rename/deletion. Reopen the configured name
-	// while retaining the first handle, so replacement cannot reuse its file ID.
-	if !strings.EqualFold(volumeGUIDRoot(ops.localVolume(path)), actual) {
-		return "", 0, 0, 0, false
+	after, ok := handle.Identity()
+	if !ok {
+		return fail("retained_identity_after")
+	}
+	if before != after {
+		return fail("retained_identity_changed")
+	}
+	checked := volumeGUIDRoot(handle.VolumeGUID())
+	if checked == "" {
+		return fail("retained_volume_after")
+	}
+	if !strings.EqualFold(checked, actual) {
+		return fail("retained_volume_changed")
+	}
+	mapped := volumeGUIDRoot(ops.localVolume(path))
+	if mapped == "" {
+		return fail("path_volume_after")
+	}
+	if !strings.EqualFold(mapped, actual) {
+		return fail("path_volume_changed")
 	}
 	current, ok := ops.open(path)
 	if !ok {
-		return "", 0, 0, 0, false
+		return fail("reopen_file")
 	}
 	defer current.Close()
-	identity, valid := current.Identity()
-	if !valid || identity != before || !strings.EqualFold(volumeGUIDRoot(current.VolumeGUID()), actual) {
-		return "", 0, 0, 0, false
+	identity, ok := current.Identity()
+	if !ok {
+		return fail("reopened_identity")
+	}
+	if identity != before {
+		return fail("configured_file_replaced")
+	}
+	checked = volumeGUIDRoot(current.VolumeGUID())
+	if checked == "" {
+		return fail("reopened_volume")
+	}
+	if !strings.EqualFold(checked, actual) {
+		return fail("configured_volume_changed")
 	}
 	return actual, available, total, free, true
 }

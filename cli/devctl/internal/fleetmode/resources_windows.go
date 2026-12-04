@@ -4,6 +4,7 @@ package fleetmode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"os/exec"
@@ -82,118 +83,185 @@ func currentResourceSID() string {
 func hideResourceWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 }
-func localFixedVolume(path string) string {
+func (r *volumeDiagnosticRecorder) native(stage, api string, err error, value *uint64) {
+	var code *uint32
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		v := uint32(errno)
+		code = &v
+	}
+	r.note(stage, api, code, value)
+}
+func localFixedVolume(path string, r *volumeDiagnosticRecorder) string {
 	if !validLocalWindowsPath(path) {
+		r.note("path_validation", "", nil, nil)
 		return ""
 	}
-	if resourceGetDriveType.Find() != nil || resourceGetVolumePathName.Find() != nil || resourceGetVolumeName.Find() != nil {
-		return ""
+	for _, api := range []struct {
+		proc *syscall.LazyProc
+		name string
+	}{{resourceGetDriveType, "GetDriveTypeW"}, {resourceGetVolumePathName, "GetVolumePathNameW"}, {resourceGetVolumeName, "GetVolumeNameForVolumeMountPointW"}} {
+		if err := api.proc.Find(); err != nil {
+			r.native("api_lookup", api.name, err, nil)
+			return ""
+		}
 	}
 	root, _ := syscall.UTF16PtrFromString(path[:3])
 	kind, _, _ := resourceGetDriveType.Call(uintptr(unsafe.Pointer(root)))
 	if kind != 3 {
+		value := uint64(kind)
+		r.note("drive_type", "GetDriveTypeW", nil, &value)
 		return ""
-	} // DRIVE_FIXED: reject mapped/network roots before file open.
+	}
 	input, _ := syscall.UTF16PtrFromString(path)
 	mount := make([]uint16, 1024)
-	ok, _, _ := resourceGetVolumePathName.Call(uintptr(unsafe.Pointer(input)), uintptr(unsafe.Pointer(&mount[0])), uintptr(len(mount)))
+	ok, _, err := resourceGetVolumePathName.Call(uintptr(unsafe.Pointer(input)), uintptr(unsafe.Pointer(&mount[0])), uintptr(len(mount)))
 	if ok == 0 {
+		r.native("volume_path", "GetVolumePathNameW", err, nil)
 		return ""
 	}
 	kind, _, _ = resourceGetDriveType.Call(uintptr(unsafe.Pointer(&mount[0])))
 	if kind != 3 {
+		value := uint64(kind)
+		r.note("mapped_drive_type", "GetDriveTypeW", nil, &value)
 		return ""
 	}
 	guid := make([]uint16, 128)
-	ok, _, _ = resourceGetVolumeName.Call(uintptr(unsafe.Pointer(&mount[0])), uintptr(unsafe.Pointer(&guid[0])), uintptr(len(guid)))
+	ok, _, err = resourceGetVolumeName.Call(uintptr(unsafe.Pointer(&mount[0])), uintptr(unsafe.Pointer(&guid[0])), uintptr(len(guid)))
 	if ok == 0 {
+		r.native("volume_guid", "GetVolumeNameForVolumeMountPointW", err, nil)
 		return ""
 	}
-	return volumeGUIDRoot(syscall.UTF16ToString(guid))
+	value := volumeGUIDRoot(syscall.UTF16ToString(guid))
+	if value == "" {
+		r.note("volume_guid_parse", "GetVolumeNameForVolumeMountPointW", nil, nil)
+	}
+	return value
 }
-func heldVolume(handle syscall.Handle) string {
-	if resourceGetFinalPath.Find() != nil {
+func heldVolume(handle syscall.Handle, r *volumeDiagnosticRecorder) string {
+	if err := resourceGetFinalPath.Find(); err != nil {
+		r.native("api_lookup", "GetFinalPathNameByHandleW", err, nil)
 		return ""
 	}
 	buffer := make([]uint16, 2048)
-	n, _, _ := resourceGetFinalPath.Call(uintptr(handle), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), 1) // VOLUME_NAME_GUID
-	if n == 0 || n >= uintptr(len(buffer)) {
+	n, _, err := resourceGetFinalPath.Call(uintptr(handle), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), 1)
+	if n == 0 {
+		r.native("handle_volume", "GetFinalPathNameByHandleW", err, nil)
 		return ""
 	}
-	return volumeGUIDRoot(syscall.UTF16ToString(buffer))
+	if n >= uintptr(len(buffer)) {
+		value := uint64(n)
+		r.note("handle_path_bound", "GetFinalPathNameByHandleW", nil, &value)
+		return ""
+	}
+	value := volumeGUIDRoot(syscall.UTF16ToString(buffer))
+	if value == "" {
+		r.note("handle_guid_parse", "GetFinalPathNameByHandleW", nil, nil)
+	}
+	return value
 }
-func openResourceFile(path string) (syscall.Handle, syscall.ByHandleFileInformation, bool) {
+func openResourceFile(path string, r *volumeDiagnosticRecorder) (syscall.Handle, syscall.ByHandleFileInformation, bool) {
 	var info syscall.ByHandleFileInformation
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
+		r.note("path_encoding", "", nil, nil)
 		return syscall.InvalidHandle, info, false
 	}
-	handle, err := syscall.CreateFile(name, 0x80, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, 0x00200000, 0) // OPEN_REPARSE_POINT, metadata only.
+	handle, err := syscall.CreateFile(name, 0x80, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, 0x00200000, 0)
 	if err != nil {
+		r.native("file_open", "CreateFileW", err, nil)
 		return syscall.InvalidHandle, info, false
 	}
-	if syscall.GetFileInformationByHandle(handle, &info) != nil || info.FileAttributes&(syscall.FILE_ATTRIBUTE_DIRECTORY|0x400) != 0 {
+	if err := syscall.GetFileInformationByHandle(handle, &info); err != nil {
+		r.native("file_metadata", "GetFileInformationByHandle", err, nil)
+		syscall.CloseHandle(handle)
+		return syscall.InvalidHandle, info, false
+	}
+	if info.FileAttributes&(syscall.FILE_ATTRIBUTE_DIRECTORY|0x400) != 0 {
+		value := uint64(info.FileAttributes)
+		r.note("file_kind", "GetFileInformationByHandle", nil, &value)
 		syscall.CloseHandle(handle)
 		return syscall.InvalidHandle, info, false
 	}
 	return handle, info, true
 }
 
-type windowsResourceHandle struct{ handle syscall.Handle }
+type windowsResourceHandle struct {
+	handle     syscall.Handle
+	diagnostic *volumeDiagnosticRecorder
+}
 
 func (h windowsResourceHandle) Close()             { syscall.CloseHandle(h.handle) }
-func (h windowsResourceHandle) VolumeGUID() string { return heldVolume(h.handle) }
+func (h windowsResourceHandle) VolumeGUID() string { return heldVolume(h.handle, h.diagnostic) }
 func (h windowsResourceHandle) Identity() (string, bool) {
 	var info syscall.ByHandleFileInformation
-	if syscall.GetFileInformationByHandle(h.handle, &info) != nil {
+	if err := syscall.GetFileInformationByHandle(h.handle, &info); err != nil {
+		h.diagnostic.native("file_metadata", "GetFileInformationByHandle", err, nil)
 		return "", false
 	}
 	return fmt.Sprintf("%08x/%08x%08x", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow), true
 }
-func nativeVolumeOps() resourceVolumeOps {
-	return resourceVolumeOps{localVolume: localFixedVolume, open: func(path string) (resourceVolumeHandle, bool) {
-		handle, _, ok := openResourceFile(path)
+func nativeVolumeOps(r *volumeDiagnosticRecorder) resourceVolumeOps {
+	return resourceVolumeOps{failed: r.failed, localVolume: func(path string) string { return localFixedVolume(path, r) }, open: func(path string) (resourceVolumeHandle, bool) {
+		handle, _, ok := openResourceFile(path, r)
 		if !ok {
 			return nil, false
 		}
-		return windowsResourceHandle{handle}, true
+		return windowsResourceHandle{handle: handle, diagnostic: r}, true
 	}, counters: func(guid string) (uint64, uint64, uint64, bool) {
 		input, err := syscall.UTF16PtrFromString(guid)
-		if err != nil || resourceGetDiskFreeSpace.Find() != nil {
+		if err != nil {
+			r.note("counter_path_encoding", "", nil, nil)
+			return 0, 0, 0, false
+		}
+		if err := resourceGetDiskFreeSpace.Find(); err != nil {
+			r.native("api_lookup", "GetDiskFreeSpaceExW", err, nil)
 			return 0, 0, 0, false
 		}
 		var available, total, free uint64
-		ok, _, _ := resourceGetDiskFreeSpace.Call(uintptr(unsafe.Pointer(input)), uintptr(unsafe.Pointer(&available)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&free)))
+		ok, _, err := resourceGetDiskFreeSpace.Call(uintptr(unsafe.Pointer(input)), uintptr(unsafe.Pointer(&available)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&free)))
+		if ok == 0 {
+			r.native("counter", "GetDiskFreeSpaceExW", err, nil)
+		}
 		return available, total, free, ok != 0
 	}}
 }
+
 func observeNativeResource(request resourceNativeRequest) (resourceNativeResponse, bool) {
 	if request.Operation == "performance" {
 		var info nativePerformanceInfo
 		info.CB = uint32(unsafe.Sizeof(info))
-		if resourceGetPerformanceInfo.Find() != nil {
-			return resourceNativeResponse{}, false
+		if err := resourceGetPerformanceInfo.Find(); err != nil {
+			r := &volumeDiagnosticRecorder{}
+			r.native("performance_api_lookup", "GetPerformanceInfo", err, nil)
+			return resourceNativeResponse{Diagnostic: r.first}, false
 		}
-		ok, _, _ := resourceGetPerformanceInfo.Call(uintptr(unsafe.Pointer(&info)), uintptr(info.CB))
+		ok, _, nativeErr := resourceGetPerformanceInfo.Call(uintptr(unsafe.Pointer(&info)), uintptr(info.CB))
 		if ok == 0 {
-			return resourceNativeResponse{}, false
+			r := &volumeDiagnosticRecorder{}
+			r.native("performance_counter", "GetPerformanceInfo", nativeErr, nil)
+			return resourceNativeResponse{Diagnostic: r.first}, false
 		}
 		return resourceNativeResponse{Pages: &performancePages{PageSize: uint64(info.PageSize), PhysicalAvailable: uint64(info.PhysicalAvailable), CommitLimit: uint64(info.CommitLimit), CommitTotal: uint64(info.CommitTotal)}, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}, true
 	}
 	if request.Operation != "volume" || (request.Kind != "pagefile" && request.Kind != "configured_wsl_vhd") {
-		return resourceNativeResponse{}, false
+		return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "request_validation"}}, false
 	}
 	if request.Kind == "configured_wsl_vhd" {
-		if request.VHD == nil || !validVHDBacking(*request.VHD) || request.VHD.Path != request.Path || currentResourceSID() != request.VHD.ExpectedAccountSID {
-			return resourceNativeResponse{}, false
+		if request.VHD == nil || !validVHDBacking(*request.VHD) || request.VHD.Path != request.Path {
+			return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "vhd_input_validation"}}, false
+		}
+		if currentResourceSID() != request.VHD.ExpectedAccountSID {
+			return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "owner_sid"}}, false
 		}
 	}
-	actual, available, total, free, ok := readBoundResourceVolume(request.Path, nativeVolumeOps())
+	diagnostic := &volumeDiagnosticRecorder{}
+	actual, available, total, free, ok := readBoundResourceVolume(request.Path, nativeVolumeOps(diagnostic))
 	if !ok {
-		return resourceNativeResponse{}, false
+		return resourceNativeResponse{Diagnostic: diagnostic.first}, false
 	}
 	if request.VHD != nil && currentResourceSID() != request.VHD.ExpectedAccountSID {
-		return resourceNativeResponse{}, false
+		return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "owner_sid_after"}}, false
 	}
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	result := unknownBackingVolume(request.Kind, request.Path, request.Source, "")
@@ -222,13 +290,9 @@ func (o *windowsOps) ObserveResources(parent context.Context) WindowsResources {
 		return result
 	}
 	readVolume := func(request resourceNativeRequest) {
-		unknown := unknownBackingVolume(request.Kind, request.Path, request.Source, "qualified local handle-bound volume unavailable")
 		response, failed := readNativeResource(ctx, request)
 		result.CleanupFailed = result.CleanupFailed || failed
-		if response.Volume != nil {
-			unknown = *response.Volume
-		}
-		result.BackingVolumes = append(result.BackingVolumes, unknown)
+		result.BackingVolumes = append(result.BackingVolumes, nativeVolumeObservation(request, response))
 	}
 	if result.PagefileUsage.Value != nil {
 		for _, pagefile := range *result.PagefileUsage.Value {

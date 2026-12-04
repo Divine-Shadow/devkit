@@ -3,6 +3,7 @@ package fleetdiag
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -97,7 +98,10 @@ func parseWindowsResourceResult(output string, code int, station fleetmode.Stati
 	reading.Endpoint = station.Host
 	reading.ObservedAt = &now
 	reading.resourceStaleAfter = stale
-	var wire fleetmode.StationResult
+	if len(output) > 256<<10 {
+		return reading
+	}
+	var wire windowsStationResourceWire
 	d := json.NewDecoder(strings.NewReader(output))
 	d.DisallowUnknownFields()
 	if d.Decode(&wire) != nil || d.Decode(new(any)) != io.EOF || wire.Mode != "resources" || !strings.EqualFold(wire.Name, station.Name) || !strings.EqualFold(wire.Hostname, station.ExpectedHostname) || wire.Resources == nil || wire.Resources.SchemaVersion != 1 {
@@ -106,7 +110,11 @@ func parseWindowsResourceResult(output string, code int, station fleetmode.Stati
 	if !(code == 0 && wire.Error == "" && !wire.Resources.CleanupFailed) && !(code == 1 && wire.Error != "" && wire.Resources.CleanupFailed) {
 		return reading
 	}
-	value := *wire.Resources
+	value := wire.Resources.WindowsResources
+	value.BackingVolumes = make([]fleetmode.BackingVolume, len(wire.Resources.BackingVolumes))
+	for i, volume := range wire.Resources.BackingVolumes {
+		value.BackingVolumes[i] = volume.BackingVolume
+	}
 	value.PhysicalAvailableBytes = sanitizeWindowsFact(value.PhysicalAvailableBytes, now, stale)
 	value.CommitLimitBytes = sanitizeWindowsFact(value.CommitLimitBytes, now, stale)
 	value.CommittedBytes = sanitizeWindowsFact(value.CommittedBytes, now, stale)
@@ -159,6 +167,12 @@ func parseWindowsResourceResult(output string, code int, station fleetmode.Stati
 		volume.AvailableToCallerBytes = sanitizeWindowsFact(volume.AvailableToCallerBytes, now, stale)
 		volume.TotalFreeBytes = sanitizeWindowsFact(volume.TotalFreeBytes, now, stale)
 		volume.TotalBytesForCaller = sanitizeWindowsFact(volume.TotalBytesForCaller, now, stale)
+		volume.Diagnostic = sanitizeWindowsDiagnostic(volume.Diagnostic)
+		if volume.Diagnostic != nil {
+			volume.AvailableToCallerBytes = failedWindowsVolumeFact(volume.AvailableToCallerBytes)
+			volume.TotalFreeBytes = failedWindowsVolumeFact(volume.TotalFreeBytes)
+			volume.TotalBytesForCaller = failedWindowsVolumeFact(volume.TotalBytesForCaller)
+		}
 	}
 	// Neither pagefile policy/maxima nor volume free warrants a future growth claim.
 	value.FuturePagefileGrowthBytes = fleetmode.ResourceFact[uint64]{State: "unknown", Source: "not supplied", Detail: "policy, configuration and volume free are not future commit capacity"}
@@ -172,9 +186,114 @@ func parseWindowsResourceResult(output string, code int, station fleetmode.Stati
 	return reading
 }
 
+func failedWindowsVolumeFact(value fleetmode.ResourceFact[uint64]) fleetmode.ResourceFact[uint64] {
+	value.State = "unknown"
+	value.Value = nil
+	value.Detail = "volume rejected: native or helper failure diagnostic"
+	return value
+}
+
+// Typed ancestors retain encoding/json's field-name matching and strict envelope
+// validation. Only the optional volume diagnostic has an independent decoder.
+type windowsStationResourceWire struct {
+	fleetmode.StationResult
+	Resources *windowsResourcesWire `json:"resources"`
+}
+type windowsResourcesWire struct {
+	fleetmode.WindowsResources
+	BackingVolumes []windowsVolumeWire `json:"backingVolumes"`
+}
+type windowsVolumeWire struct{ fleetmode.BackingVolume }
+
+func (v *windowsVolumeWire) UnmarshalJSON(data []byte) error {
+	d := json.NewDecoder(strings.NewReader(string(data)))
+	token, err := d.Token()
+	if err != nil || token != json.Delim('{') {
+		return errors.New("invalid volume object")
+	}
+	fields := make(map[string]json.RawMessage)
+	var diagnostic json.RawMessage
+	matches := 0
+	for d.More() {
+		token, err = d.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return errors.New("invalid volume member")
+		}
+		var raw json.RawMessage
+		if err = d.Decode(&raw); err != nil {
+			return err
+		}
+		if strings.EqualFold(key, "diagnostic") {
+			matches++
+			diagnostic = raw
+		} else {
+			fields[key] = raw
+		}
+	}
+	if _, err = d.Token(); err != nil {
+		return err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return errors.New("trailing volume data")
+	}
+	clean, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	strict := json.NewDecoder(strings.NewReader(string(clean)))
+	strict.DisallowUnknownFields()
+	if err = strict.Decode(&v.BackingVolume); err != nil {
+		return err
+	}
+	if matches > 1 {
+		v.Diagnostic = &fleetmode.ResourceDiagnostic{Stage: "unverified_diagnostic"}
+	} else {
+		v.Diagnostic = decodeWindowsDiagnostic(diagnostic)
+	}
+	return nil
+}
+func decodeWindowsDiagnostic(data json.RawMessage) *fleetmode.ResourceDiagnostic {
+	if len(data) == 0 || string(data) == "null" {
+		return nil
+	}
+	var value fleetmode.ResourceDiagnostic
+	d := json.NewDecoder(strings.NewReader(string(data)))
+	d.DisallowUnknownFields()
+	if d.Decode(&value) != nil || d.Decode(new(any)) != io.EOF {
+		return &fleetmode.ResourceDiagnostic{Stage: "unverified_diagnostic"}
+	}
+	return sanitizeWindowsDiagnostic(&value)
+}
+
 func unverifiedWindowsVolume(detail string) fleetmode.BackingVolume {
 	unknown := fleetmode.ResourceFact[uint64]{State: "unknown", Source: "unverified optional volume", Detail: detail}
 	return fleetmode.BackingVolume{Kind: "unknown", BindingSource: "unverified optional volume", AvailableToCallerBytes: unknown, TotalFreeBytes: unknown, TotalBytesForCaller: unknown}
+}
+
+func sanitizeWindowsDiagnostic(value *fleetmode.ResourceDiagnostic) *fleetmode.ResourceDiagnostic {
+	if value == nil {
+		return nil
+	}
+	valid := func(text string, required bool) bool {
+		if len(text) > 80 || (required && text == "") {
+			return false
+		}
+		for _, c := range text {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+				return false
+			}
+		}
+		return true
+	}
+	if !valid(value.Stage, true) || !valid(value.Phase, false) || !valid(value.API, false) || !valid(value.HelperOutcome, false) || !valid(value.CleanupOutcome, false) {
+		return &fleetmode.ResourceDiagnostic{Stage: "unverified_diagnostic"}
+	}
+	copy := *value
+	return &copy
 }
 
 func ageWindowsFact[T any](fact fleetmode.ResourceFact[T], now time.Time, stale time.Duration) fleetmode.ResourceFact[T] {

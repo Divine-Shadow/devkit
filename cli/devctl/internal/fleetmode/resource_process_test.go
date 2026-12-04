@@ -16,6 +16,20 @@ func TestResourceProcessFixture(t *testing.T) {
 		return
 	}
 	dir := os.Getenv("DEVKIT_RESOURCE_PROCESS_DIR")
+	if mode == "native-error" {
+		fmt.Fprintln(os.Stdout, "{\"diagnostic\":{\"stage\":\"file_open\",\"api\":\"CreateFileW\",\"nativeError\":5}}")
+		os.Exit(1)
+	}
+	if mode == "exit-only" {
+		fmt.Fprintln(os.Stdout, "{}")
+		os.Exit(7)
+	}
+	if mode == "block-only" {
+		os.WriteFile(filepath.Join(dir, "parent-ready"), nil, 0600)
+		for {
+			time.Sleep(time.Second)
+		}
+	}
 	if mode == "pipe-holder" {
 		os.WriteFile(filepath.Join(dir, "holder-ready"), nil, 0600)
 		deadline := time.Now().Add(5 * time.Second)

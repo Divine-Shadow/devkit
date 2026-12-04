@@ -20,9 +20,10 @@ type resourceNativeRequest struct {
 	VHD       *VHDBackingBinding `json:"vhd,omitempty"`
 }
 type resourceNativeResponse struct {
-	Pages      *performancePages `json:"pages,omitempty"`
-	ObservedAt string            `json:"observedAt,omitempty"`
-	Volume     *BackingVolume    `json:"volume,omitempty"`
+	Diagnostic *ResourceDiagnostic `json:"diagnostic,omitempty"`
+	Pages      *performancePages   `json:"pages,omitempty"`
+	ObservedAt string              `json:"observedAt,omitempty"`
+	Volume     *BackingVolume      `json:"volume,omitempty"`
 }
 
 // Every potentially blocking native call lives in this fixed same-image child.
@@ -34,36 +35,76 @@ func resourceNativeMain(stdout io.Writer) int {
 		return 2
 	}
 	response, ok := observeNativeResource(request)
-	if !ok {
+	if json.NewEncoder(stdout).Encode(response) != nil {
 		return 1
 	}
-	if json.NewEncoder(stdout).Encode(response) != nil {
+	if !ok {
 		return 1
 	}
 	return 0
 }
 
 func readNativeResource(parent context.Context, request resourceNativeRequest) (resourceNativeResponse, bool) {
-	var response resourceNativeResponse
 	if parent.Err() != nil {
-		return response, false
+		return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "helper_launch", HelperOutcome: "context_done", CleanupOutcome: "settled"}}, false
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return response, false
+		return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "helper_launch", HelperOutcome: "executable_lookup_failed", CleanupOutcome: "settled"}}, false
 	}
 	input, err := json.Marshal(request)
 	if err != nil {
-		return response, false
+		return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "helper_request", HelperOutcome: "request_encoding_failed", CleanupOutcome: "settled"}}, false
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	cmd := exec.Command(executable, resourceNativeFlag)
 	hideResourceWindow(cmd)
 	cmd.Stdin = bytes.NewReader(input)
-	data, failed := runResourceProcess(ctx, cmd, time.Second)
-	if !decodeResourceJSON(data, &response) {
-		return resourceNativeResponse{}, failed
+	result := runResourceProcessDetailed(ctx, cmd, time.Second)
+	return decodeNativeResourceResult(result), result.cleanupFailed
+}
+
+func decodeNativeResourceResult(result resourceProcessResult) resourceNativeResponse {
+	var response resourceNativeResponse
+	if !decodeResourceJSON(result.data, &response) {
+		diagnostic := *result.diagnostic
+		if diagnostic.HelperOutcome == "verified_exit" {
+			diagnostic.Stage = "helper_reply"
+			diagnostic.HelperOutcome = "invalid_reply"
+		}
+		return resourceNativeResponse{Diagnostic: &diagnostic}
 	}
-	return response, failed
+	if response.Diagnostic == nil && ((response.Pages == nil && response.Volume == nil) || (response.Pages != nil && response.Volume != nil)) {
+		diagnostic := *result.diagnostic
+		if diagnostic.HelperOutcome == "verified_exit" {
+			diagnostic.Stage = "helper_reply"
+			diagnostic.HelperOutcome = "invalid_reply"
+		}
+		return resourceNativeResponse{Diagnostic: &diagnostic}
+	}
+	if response.Diagnostic != nil {
+		diagnostic := *response.Diagnostic
+		diagnostic.HelperOutcome = result.diagnostic.HelperOutcome
+		diagnostic.HelperExitCode = result.diagnostic.HelperExitCode
+		diagnostic.CleanupOutcome = result.diagnostic.CleanupOutcome
+		response.Diagnostic = &diagnostic
+	} else if result.diagnostic.HelperOutcome != "verified_exit" || result.cleanupFailed {
+		diagnostic := *result.diagnostic
+		response.Diagnostic = &diagnostic
+	}
+	if response.Diagnostic != nil {
+		response.Pages = nil
+		response.Volume = nil
+	}
+	return response
+}
+
+func nativeVolumeObservation(request resourceNativeRequest, response resourceNativeResponse) BackingVolume {
+	if response.Volume != nil && response.Diagnostic == nil {
+		return *response.Volume
+	}
+	value := unknownBackingVolume(request.Kind, request.Path, request.Source, "qualified local handle-bound volume unavailable")
+	value.Diagnostic = response.Diagnostic
+	return value
 }
