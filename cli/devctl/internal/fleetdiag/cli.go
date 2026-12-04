@@ -25,6 +25,7 @@ type Config struct {
 	FleetModeStations         map[string]string `json:"fleetModeStations,omitempty"`
 	PublicationPath           string            `json:"publicationPath,omitempty"`
 	CurrentWorkerBindingsPath string            `json:"currentWorkerBindingsPath,omitempty"`
+	HostPayloadBindingsPath   string            `json:"hostPayloadBindingsPath,omitempty"`
 	ProbeExclusions           map[string]string `json:"probeExclusions,omitempty"`
 }
 
@@ -66,6 +67,9 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.CurrentWorkerBindingsPath != "" && (!filepath.IsAbs(cfg.CurrentWorkerBindingsPath) || cfg.PublicationPath == "") {
 		return cfg, fmt.Errorf("absolute currentWorkerBindingsPath requires publicationPath")
 	}
+	if cfg.HostPayloadBindingsPath != "" && !filepath.IsAbs(cfg.HostPayloadBindingsPath) {
+		return cfg, fmt.Errorf("hostPayloadBindingsPath must be absolute")
+	}
 	return cfg, nil
 }
 
@@ -73,10 +77,10 @@ func LoadConfig(path string) (Config, error) {
 // Terminal output refreshes automatically; redirected output is a finite JSONL
 // stream of complete fleet frames. --watch also refreshes redirected output.
 func Main(parent context.Context, args []string, stdout, stderr io.Writer, terminal bool) int {
-	return mainWithModeCollector(parent, args, stdout, stderr, terminal, collectWithModeGuard)
+	return mainWithModeCollector(parent, args, stdout, stderr, terminal, collectWithPayloadModeGuard)
 }
 
-type modeCycleCollector func(context.Context, []Station, Collector, func() time.Time, func(View) error, *publicationSource, *modeGuard) error
+type modeCycleCollector func(context.Context, []Station, Collector, func() time.Time, func(View) error, *publicationSource, *modeGuard, *payloadSource) error
 
 func mainWithModeCollector(parent context.Context, args []string, stdout, stderr io.Writer, terminal bool, collectCycle modeCycleCollector) int {
 	options, err := parseViewOptions(args, terminal)
@@ -185,8 +189,17 @@ func mainWithModeCollector(parent context.Context, args []string, stdout, stderr
 		if cfg.CurrentWorkerBindingsPath != "" && len(bindings) > 0 {
 			cycleSeconds += cfg.TimeoutSeconds + 4
 		}
+		payloadInput := newPayloadSource(cfg, allStations, stations, guard)
+		if payloadInput != nil {
+			// Pin I/O and Windows policy precede the two queued batches of fixed10s
+			// host reads; every managed process retains its termination grace.
+			payloadSeconds := 2*(cfg.TimeoutSeconds+4) + 2*(int(payloadReadTimeout/time.Second)+4) + 4
+			if cycleSeconds < payloadSeconds {
+				cycleSeconds = payloadSeconds
+			}
+		}
 		cycle, stop := context.WithTimeout(ctx, time.Duration(cycleSeconds)*time.Second)
-		err := collectCycle(cycle, stations, fetch, time.Now, emit, publicationInput, guard)
+		err := collectCycle(cycle, stations, fetch, time.Now, emit, publicationInput, guard, payloadInput)
 		stop()
 		if options.format == "snapshot" {
 			if writeErr := encode.Encode(latest); writeErr != nil {
@@ -225,6 +238,12 @@ func renderTerminal(stdout io.Writer, view View) error {
 		}
 		if _, err := fmt.Fprintf(stdout, "  profile decisions=%s; source=%s; pools=%s\n", resourceProfileSummary(r.ResourceProfiles), resourceProfileSourceSummary(r.ResourceProfiles), resourceProfilePoolsSummary(r.ResourceProfiles)); err != nil {
 			return err
+		}
+		if r.PayloadMemory.Source != "" {
+			ram, afk, swap, oom, psi := payloadHealthSummaries(r.PayloadMemory)
+			if _, err := fmt.Fprintf(stdout, "  payload RAM=%s; anon/file/kernel=%s; swap=%s; OOM counts=%s; PSI avg10=%s\n", ram, afk, swap, oom, psi); err != nil {
+				return err
+			}
 		}
 		if r.Memory.Value != nil {
 			if _, err := fmt.Fprintf(stdout, "  memory: %+v\n", r.Memory.Value); err != nil {

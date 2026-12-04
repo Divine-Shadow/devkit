@@ -203,7 +203,7 @@ func TestLowTimeoutCLIRetainsLateResourceCleanupAndFacts(t *testing.T) {
 	write(modePath, modeConfig)
 	write(filepath.Join(configDir, "fleet-diagnostics.json"), Config{InventoryPath: inventory, TimeoutSeconds: 1, RefreshSeconds: 1, StaleSeconds: 60, FleetModeConfigPath: modePath, FleetModeStations: map[string]string{"drtalos": "Talos"}})
 	calls := 0
-	cycle := func(ctx context.Context, stations []Station, _ Collector, now func() time.Time, emit func(View) error, _ *publicationSource, guard *modeGuard) error {
+	cycle := func(ctx context.Context, stations []Station, _ Collector, now func() time.Time, emit func(View) error, _ *publicationSource, guard *modeGuard, _ *payloadSource) error {
 		calls++
 		deadline, ok := ctx.Deadline()
 		if !ok || time.Until(deadline) < 13*time.Second {

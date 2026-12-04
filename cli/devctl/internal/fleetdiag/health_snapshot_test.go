@@ -101,7 +101,7 @@ func TestCLIJoinedCleanupFailureStopsFiniteAndWatch(t *testing.T) {
 				defer stop()
 				calls := 0
 				var actual error
-				collectCycle := func(ctx context.Context, stations []Station, _ Collector, now func() time.Time, emit func(View) error, _ *publicationSource, _ *modeGuard) error {
+				collectCycle := func(ctx context.Context, stations []Station, _ Collector, now func() time.Time, emit func(View) error, _ *publicationSource, _ *modeGuard, _ *payloadSource) error {
 					calls++
 					if calls > 1 {
 						return errPublicationCleanup

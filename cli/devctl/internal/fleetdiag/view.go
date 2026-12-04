@@ -53,6 +53,7 @@ type Row struct {
 	SourceProcess     Reading `json:"sourceProcess"`
 	WindowsResources  Reading `json:"windowsResources"`
 	ResourceProfiles  Reading `json:"resourceProfiles"`
+	PayloadMemory     Reading `json:"payloadMemory"`
 }
 
 type View struct {
@@ -66,13 +67,18 @@ type View struct {
 func (r Row) MarshalJSON() ([]byte, error) {
 	type plain Row
 	var profiles *Reading
+	var payload *Reading
+	if r.PayloadMemory.Source != "" || r.PayloadMemory.Value != nil {
+		payload = &r.PayloadMemory
+	}
 	if r.ResourceProfiles.Source != "" || r.ResourceProfiles.Value != nil {
 		profiles = &r.ResourceProfiles
 	}
 	return json.Marshal(struct {
 		plain
 		Profiles *Reading `json:"resourceProfiles,omitempty"`
-	}{plain(r), profiles})
+		Payload  *Reading `json:"payloadMemory,omitempty"`
+	}{plain(r), profiles, payload})
 }
 
 func Unknown(detail string) Reading { return Reading{State: "unknown", Detail: detail} }
@@ -92,6 +98,7 @@ func emptyRow(name string) Row {
 	row.SourceProcess = Unknown("no maintained Source/process adapter supplied; native activity is independently scoped to its exact provider/thread/turn")
 	row.WindowsResources = Unknown("no maintained Windows resource adapter bound")
 	row.ResourceProfiles = Unknown("no public Scheduler resource-profile source bound")
+	row.PayloadMemory = Unknown("no qualified fixed host payload-memory reader bound")
 	row.Reachability.Source = "SSH hostname-bound Linux observation"
 	row.ConfiguredSSH.Source = "configured Linux SSH probe"
 	row.ConfiguredSSH.Outcome = "pending"
@@ -165,6 +172,9 @@ func Collect(ctx context.Context, stations []Station, fetch Collector, now func(
 	return collect(ctx, stations, fetch, now, emit, nil)
 }
 func collect(ctx context.Context, stations []Station, fetch Collector, now func() time.Time, emit func(View) error, source *publicationSource) error {
+	return collectSources(ctx, stations, fetch, now, emit, source, nil)
+}
+func collectSources(ctx context.Context, stations []Station, fetch Collector, now func() time.Time, emit func(View) error, source *publicationSource, payload *payloadSource) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	rows := make([]Row, len(stations))
@@ -180,14 +190,33 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 	var projection *publication
 	var publicationErr error
 	var publicationFatal error
+	var payloadFatal error
+	payloadPending := payload != nil
+	payloadReadings := map[string]Reading{}
+	if payload != nil {
+		for _, station := range stations {
+			payloadReadings[station.Name] = unknownPayloadReading("awaiting bounded fixed host payload bindings")
+		}
+	}
+	type payloadResult struct {
+		station string
+		reading Reading
+		err     error
+		done    bool
+	}
+	payloadAnswers := make(chan payloadResult, len(stations)+9)
+	var payloadSettled sync.WaitGroup
 	publicationPending := source != nil
 	// Initial, verified-pin projection, eight metadata/eight native updates, terminal.
 	publicationAnswers := make(chan publicationResult, 19)
 	var publicationSettled sync.WaitGroup
 	publish := func(complete bool) error {
-		view := View{RefreshedAt: now().UTC(), Complete: complete && publicationFatal == nil, Stations: append([]Row(nil), rows...)}
+		view := View{RefreshedAt: now().UTC(), Complete: complete && publicationFatal == nil && payloadFatal == nil, Stations: append([]Row(nil), rows...)}
 		for i := range view.Stations {
 			view.Stations[i].WindowsResources = ageWindowsResourceReading(view.Stations[i].WindowsResources, view.RefreshedAt)
+			if payload != nil {
+				view.Stations[i].PayloadMemory = agePayloadMemory(payloadReadings[view.Stations[i].Name], view.RefreshedAt, payload.staleAfter)
+			}
 		}
 		if source != nil {
 			if publicationPending && projection == nil && publicationErr == nil {
@@ -213,7 +242,29 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			}
 		}()
 	}
-	defer func() { cancel(); publicationSettled.Wait() }()
+	if payload != nil {
+		payloadSettled.Add(1)
+		go func() {
+			defer payloadSettled.Done()
+			err := payload.run(ctx, func(station string, reading Reading) {
+				payloadAnswers <- payloadResult{station: station, reading: reading}
+			})
+			payloadAnswers <- payloadResult{err: err, done: true}
+		}()
+	}
+	defer func() { cancel(); publicationSettled.Wait(); payloadSettled.Wait() }()
+	acceptPayload := func(result payloadResult) {
+		if _, known := payloadReadings[result.station]; known && result.station != "" {
+			payloadReadings[result.station] = result.reading
+		}
+		if errors.Is(result.err, errPublicationCleanup) {
+			payloadFatal = errors.Join(payloadFatal, result.err)
+			cancel()
+		}
+		if result.done {
+			payloadPending = false
+		}
+	}
 	acceptPublication := func(result publicationResult) {
 		if result.value != nil {
 			projection, publicationErr = result.value, nil
@@ -263,16 +314,16 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			}
 		}
 	}()
-	for left := len(stations); left > 0 || publicationPending; {
+	for left := len(stations); left > 0 || publicationPending || payloadPending; {
 		select {
 		case a := <-answers:
 			rows[a.index] = a.row
 			left--
-			if left == 0 && !publicationPending {
+			if left == 0 && !publicationPending && !payloadPending {
 				cancel()
 				settled.Wait()
 			}
-			if err := publish(left == 0 && !publicationPending); err != nil {
+			if err := publish(left == 0 && !publicationPending && !payloadPending); err != nil {
 				return err
 			}
 		case result := <-publicationAnswers:
@@ -280,17 +331,34 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			if !publicationPending {
 				publicationSettled.Wait()
 			}
-			if left == 0 && !publicationPending {
+			if left == 0 && !publicationPending && !payloadPending {
 				cancel()
 				settled.Wait()
 			}
-			if err := publish(left == 0 && !publicationPending); err != nil {
+			if err := publish(left == 0 && !publicationPending && !payloadPending); err != nil {
+				return err
+			}
+		case result := <-payloadAnswers:
+			acceptPayload(result)
+			if !payloadPending {
+				payloadSettled.Wait()
+			}
+			if left == 0 && !publicationPending && !payloadPending {
+				cancel()
+				settled.Wait()
+			}
+			if err := publish(left == 0 && !publicationPending && !payloadPending); err != nil {
 				return err
 			}
 		case <-ctx.Done():
 			cancel()
 			settled.Wait()
 			publicationSettled.Wait()
+			payloadSettled.Wait()
+			for len(payloadAnswers) > 0 {
+				acceptPayload(<-payloadAnswers)
+			}
+			payloadPending = false
 			for len(publicationAnswers) > 0 {
 				acceptPublication(<-publicationAnswers)
 			}
@@ -311,14 +379,14 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			if err := publish(true); err != nil {
 				return err
 			}
-			if publicationFatal != nil {
-				return publicationFatal
+			if fatal := errors.Join(publicationFatal, payloadFatal); fatal != nil {
+				return fatal
 			}
 			return ctx.Err()
 		}
 	}
-	if publicationFatal != nil {
-		return publicationFatal
+	if fatal := errors.Join(publicationFatal, payloadFatal); fatal != nil {
+		return fatal
 	}
 	return nil
 }
