@@ -48,7 +48,10 @@ sys.exit(73)
         self.assertEqual(result.returncode, 73)
         calls = self.recorded()
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]['argv'], self.prefix + ['build', '--no-link', '--print-out-paths', str(ROOT) + '#devctl'])
+        argv = calls[0]['argv']
+        self.assertEqual(argv[:len(self.prefix)+2], self.prefix + ['build', '--out-link'])
+        self.assertEqual(argv[-2:], ['--print-out-paths', str(ROOT) + '#devctl'])
+        self.assertFalse(Path(argv[len(self.prefix)+2]).parent.exists())
         self.assertEqual(calls[0]['git'], 'owned-connector-sentinel')
         self.assertEqual(calls[0]['aws'], 'owned-credential-sentinel')
         self.assertNotIn('devctl-overlay-runtime-authority: ok', result.stdout)
@@ -88,6 +91,36 @@ sys.exit(73)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(self.recorded()), 1)
         self.assertNotIn('devctl-overlay-runtime-authority: ok', result.stdout)
+
+    def test_output_is_rooted_across_subsequent_nix_calls_and_released_on_failure(self):
+        package = self.root / 'package'
+        for name in ('flake.nix', 'flake.lock', 'nix/dev-all-runtime-bundle.nix',
+                     'brokers/postgres-broker/main.go', 'overlays/dev-all/flake.nix',
+                     'overlays/dev-all/runtime.nix'):
+            path = package / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.executable(package / 'kit/bin/devctl', 'raise SystemExit(0)')
+        self.executable(self.fake, '''import json,os,pathlib,shutil,sys
+r=pathlib.Path(os.environ['OWNED_ARGV_FIXTURE']); a=sys.argv[1:]
+with (r/'calls.jsonl').open('a') as f: f.write(json.dumps({'argv':a})+'\\n')
+if 'build' in a:
+ if '--out-link' not in a:
+  print(r/'package');sys.exit(0)
+ link=pathlib.Path(a[a.index('--out-link')+1]);link.symlink_to(r/'package',target_is_directory=True)
+ (r/'root-link').write_text(str(link));print(r/'package');sys.exit(0)
+link=pathlib.Path((r/'root-link').read_text()) if (r/'root-link').exists() else r/'missing'
+if not link.is_symlink():
+ shutil.rmtree(r/'package');sys.exit(91)
+if 'eval' in a: print('x86_64-linux');sys.exit(0)
+# Simulate a later failure after the GC boundary without real Nix or GC.
+(r/'root-was-live').touch();sys.exit(73)
+''')
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 73, result.stderr)
+        self.assertTrue((self.root / 'root-was-live').exists())
+        self.assertTrue(package.exists())
+        self.assertFalse(Path((self.root / 'root-link').read_text()).parent.exists())
 
 
 if __name__ == '__main__':
