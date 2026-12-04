@@ -223,6 +223,9 @@ func renderTerminal(stdout io.Writer, view View) error {
 		if _, err := fmt.Fprintf(stdout, "%s  host=%s  WSL=%s\n  configured SSH=%s/%s endpoint=%q host-key-alias=%q  memory=%s  disk=%s\n  availability=%s; Beads=%s; turn=%s\n", r.Name, observationLabel(r.HostObservation), observationLabel(r.WSLObservation), r.ConfiguredSSH.String(), r.ConfiguredSSH.Outcome, r.ConfiguredSSH.Endpoint, r.ConfiguredSSH.HostKeyAlias, r.Memory.String(), r.Disk.String(), publicationSummary(r.Availability), publicationSummary(r.Assignments), publicationSummary(r.Activity)); err != nil {
 			return err
 		}
+		if _, err := fmt.Fprintf(stdout, "  profile decisions=%s; source=%s; pools=%s\n", resourceProfileSummary(r.ResourceProfiles), resourceProfileSourceSummary(r.ResourceProfiles), resourceProfilePoolsSummary(r.ResourceProfiles)); err != nil {
+			return err
+		}
 		if r.Memory.Value != nil {
 			if _, err := fmt.Fprintf(stdout, "  memory: %+v\n", r.Memory.Value); err != nil {
 				return err

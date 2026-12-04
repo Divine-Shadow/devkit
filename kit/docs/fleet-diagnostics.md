@@ -1,5 +1,10 @@
 # Scheduler fleet diagnostics
 
+The optional [public resource-profile contract](fleet-resource-profiles.md)
+adds retained Scheduler phase decisions with independently aged activity and
+source/entry observations through the existing locked publisher. It does not
+infer resource classes from process names, Incus limits or Git HEAD.
+
 After normal Devkit packaging, run `kit/scripts/devkit fleet-diagnostics`.
 No station arguments or per-station polling are needed. In a terminal it refreshes
 automatically; Ctrl-C cancels and settles collection. Redirected output is a finite

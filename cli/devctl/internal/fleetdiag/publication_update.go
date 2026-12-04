@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -219,6 +220,20 @@ func mergeWorkerUpdate(data []byte, update workerUpdate, now time.Time) ([]byte,
 			return nil, fmt.Errorf("invalid Scheduler source time")
 		}
 		newer := next.After(previous)
+		profiles, retirements, present, err := mergeProfilePublication(data, update.Decisions, now, newer)
+		if err != nil {
+			return nil, err
+		}
+		if present {
+			for key := range document {
+				if strings.EqualFold(key, "resourceProfiles") || strings.EqualFold(key, "resourceProfileRetirements") {
+					delete(document, key)
+				}
+			}
+			document["resourceProfiles"] = profiles
+			document["resourceProfileRetirements"] = retirements
+		}
+
 		if len(document["schedulerUpdatedAt"]) == 0 {
 			document["schedulerUpdatedAt"] = previousRaw
 		}
