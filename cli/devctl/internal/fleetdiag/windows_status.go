@@ -54,7 +54,10 @@ func loadStatusBindings(path string, names map[string]string, inventory []Statio
 	return bindings, nil
 }
 
-type statusObservation struct{ host, wsl Reading }
+type statusObservation struct {
+	host, wsl, intent, inhibition Reading
+	modeConsistent                bool
+}
 type statusReader func(context.Context, fleetmode.Station) statusObservation
 
 func unknownStatus(detail string, station fleetmode.Station) statusObservation {
@@ -63,24 +66,13 @@ func unknownStatus(detail string, station fleetmode.Station) statusObservation {
 	host.Endpoint = station.Host
 	wsl.Source = "fleet-mode Windows agent status: HCS WSL systems and vmmemWSL"
 	wsl.Endpoint = station.Host
-	return statusObservation{host, wsl}
+	return statusObservation{host: host, wsl: wsl, intent: Unknown("recorded Windows mode unconfirmed"), inhibition: Unknown("restart inhibition unconfirmed")}
 }
 
-// withWindowsStatus keeps the Linux route and Windows observations independent.
-// At most two bounded read-only probes run per one of Collect's eight workers.
+// Windows mode is checked before Linux; observations remain distinct facts.
 func withWindowsStatus(linux Collector, bindings map[string]fleetmode.Station, read statusReader) Collector {
-	return func(ctx context.Context, s Station) Row {
-		station, ok := bindings[s.Name]
-		if !ok {
-			return linux(ctx, s)
-		}
-		answer := make(chan statusObservation, 1)
-		go func() { answer <- read(ctx, station) }()
-		row := linux(ctx, s)
-		observation := <-answer
-		row.HostObservation = observation.host
-		row.WSLObservation = observation.wsl
-		return row
+	return func(ctx context.Context, station Station) Row {
+		return newModeGuard(bindings, read, "", nil).collector(linux)(ctx, station)
 	}
 }
 
@@ -132,10 +124,13 @@ func parseWindowsStatus(output string, code int, station fleetmode.Station, now 
 	observation := unknownStatus("invalid or unverified fleet-mode status result", station)
 	// Pointer booleans reject a missing false field rather than inventing presence.
 	var wire struct {
-		Name     string `json:"name"`
-		Hostname string `json:"hostname"`
-		WSLOff   *bool  `json:"wslOff"`
-		Error    string `json:"error"`
+		Name             string `json:"name"`
+		Hostname         string `json:"hostname"`
+		WSLOff           *bool  `json:"wslOff"`
+		Error            string `json:"error"`
+		Mode             string `json:"mode"`
+		ModeRecorded     *bool  `json:"modeRecorded"`
+		RestartInhibited *bool  `json:"restartInhibited"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(output))
 	if decoder.Decode(&wire) != nil || decoder.Decode(new(any)) != io.EOF || !strings.EqualFold(wire.Hostname, station.ExpectedHostname) || !strings.EqualFold(wire.Name, station.Name) || wire.WSLOff == nil || (code != 0 && code != 1) || (code == 0 && wire.Error != "") || (code == 1 && wire.Error == "") {
@@ -148,10 +143,24 @@ func parseWindowsStatus(output string, code int, station fleetmode.Station, now 
 	observation.host.Outcome = "verified_response"
 	observation.host.ObservedAt = &now
 	observation.wsl.ObservedAt = &now
+	contradictory := wire.ModeRecorded != nil && ((*wire.ModeRecorded && wire.Mode != "vr") || (!*wire.ModeRecorded && wire.Mode == "vr"))
+	supportedMode := wire.Mode == "vr" || wire.Mode == "compute"
+	observation.modeConsistent = supportedMode && !contradictory
+	if !contradictory && (wire.Mode == "vr" || wire.Mode == "compute") {
+		observation.intent = Reading{State: "current", Source: "fleet-mode Windows recorded mode", ObservedAt: &now, Value: wire.Mode, Detail: "recorded intent, independently of observed WSL state"}
+	}
+	if contradictory {
+		observation.intent = Unknown("contradictory Windows recorded-mode result")
+	} else if !supportedMode {
+		observation.intent = Unknown("unsupported or missing Windows recorded-mode state")
+	}
 	if wire.Error != "" {
 		observation.wsl.Detail = "fleet-mode status returned a domain error; WSL observation is unconfirmed"
 		observation.wsl.Outcome = "unconfirmed"
 		return observation
+	}
+	if wire.RestartInhibited != nil {
+		observation.inhibition = Reading{State: "current", Source: "fleet-mode Windows service/task inhibition observation", ObservedAt: &now, Value: *wire.RestartInhibited}
 	}
 	observation.wsl.State = "current"
 	observation.wsl.Outcome = "verified_observation"

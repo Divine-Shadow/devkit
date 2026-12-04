@@ -6,15 +6,18 @@ import (
 )
 
 type observationSourceDependencies struct {
-	readFile    func(context.Context, string) ([]byte, error)
-	readWorker  currentWorkerReader
-	writeWorker func(context.Context, workerUpdate) (*publication, error)
-	readNative  nativeActivityReader
-	writeNative func(context.Context, nativeReadUpdate) (*publication, error)
+	readFile       func(context.Context, string) ([]byte, error)
+	readWorker     currentWorkerReader
+	writeWorker    func(context.Context, workerUpdate) (*publication, error)
+	readNative     nativeActivityReader
+	writeNative    func(context.Context, nativeReadUpdate) (*publication, error)
+	includeStation func(string) bool
+	beforeRead     func(context.Context, currentWorkerBinding) error
+	nativeAllowed  func(string) bool
 }
 
 func newObservationSource(cfg Config, stations []Station, deps observationSourceDependencies) *publicationSource {
-	return &publicationSource{staleAfter: time.Duration(cfg.StaleSeconds) * time.Second, run: func(ctx context.Context, emit func(*publication, error)) error {
+	return &publicationSource{nativeAllowed: deps.nativeAllowed, staleAfter: time.Duration(cfg.StaleSeconds) * time.Second, run: func(ctx context.Context, emit func(*publication, error)) error {
 		data, err := deps.readFile(ctx, cfg.PublicationPath)
 		if err != nil {
 			emit(nil, err)
@@ -35,8 +38,17 @@ func newObservationSource(cfg Config, stations []Station, deps observationSource
 		if err != nil {
 			return err
 		}
+		if deps.includeStation != nil {
+			selected := make([]currentWorkerBinding, 0, len(pins))
+			for _, pin := range pins {
+				if deps.includeStation(pin.Station) {
+					selected = append(selected, pin)
+				}
+			}
+			pins = selected
+		}
 		initial = initial.withNativePins(pins, time.Now())
 		emit(initial, nil)
-		return refreshObservations(ctx, initial, pins, time.Duration(cfg.TimeoutSeconds)*time.Second, time.Duration(cfg.StaleSeconds)*time.Second, deps.readWorker, deps.writeWorker, deps.readNative, deps.writeNative, emit)
+		return refreshObservationsWithPolicy(ctx, initial, pins, time.Duration(cfg.TimeoutSeconds)*time.Second, time.Duration(cfg.StaleSeconds)*time.Second, deps.readWorker, deps.writeWorker, deps.readNative, deps.writeNative, deps.beforeRead, emit)
 	}}
 }

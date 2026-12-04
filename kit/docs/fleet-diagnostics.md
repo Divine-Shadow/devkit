@@ -183,3 +183,42 @@ deadline, bounded output and managed process-group cleanup. Refresh cycles do no
 overlap. Nonterminal callers should consume each full frame rather than concatenate
 rows from different frames. `complete` means the collection cycle settled, including
 explicit unavailable readings; it does not mean every reading succeeded.
+
+## Finite selected health reports
+
+`devkit fleet-diagnostics --snapshot` emits one final JSON snapshot after the
+bounded collection settles. `--table` emits one compact table. Add repeatable
+`--station NAME` arguments to select exact inventory names; omission keeps the
+full roster. Unknown names or conflicting output modes fail before collection.
+The existing redirected `--once`/`--watch` JSONL stream remains available.
+
+For configured fleet-mode Windows lanes, each refresh reads Windows status before
+any Linux, guest metadata or native status read for that station. Recorded intent,
+restart inhibition and observed WSL presence are separate readings. Recorded VR,
+observed WSL off, observed restart inhibition, unconfirmed Windows status or an
+unreadable configured controller intent file suppress Linux and guest collection.
+A responding WSL system does not clear recorded VR intent. No mode restoration,
+wake, repair or scheduling is performed. Other stations and the initial
+publication still progress independently.
+
+Installed `probeExclusions` maps exact inventory names to owner-supplied reasons.
+Excluded rows remain visible with `collectionPolicy=suppressed`; no Windows,
+Linux, worker or native route is invoked for those rows. This supports the current
+Darksteel replacement owner's exclusion without treating it as machine failure.
+`--station` selection also limits automatic worker/native reads, while the entire
+inventory still validates installed bindings.
+
+Linux RAM, swap and filesystem values identify their sampled Linux scope. They
+are not Windows backing-volume, pagefile or worker-cgroup measurements. Generic
+Source/process facts remain explicitly unknown without a maintained typed source;
+qualified native activity retains its exact provider/thread/turn scope. The
+Windows-resource and host-cgroup portions of the health extension require their
+own qualified provider bindings and installed receiving before full acceptance.
+A guest probe starts its own timeout only after the Windows policy check settles.
+Suppression is a local skip, not failed worker/native evidence: it does not write
+shared invalidation records. Guest-derived native observations are filtered before
+combining activity sources; independently bound App observations keep their own
+source timestamps and freshness. Linux/guest reads require positively confirmed
+false restart inhibition and noncontradictory mode evidence. An intent-file
+helper cleanup failure makes the final report incomplete and stops the command,
+including watch mode, with a nonzero exit.

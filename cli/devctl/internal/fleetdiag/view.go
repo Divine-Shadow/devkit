@@ -36,16 +36,20 @@ type Reading struct {
 }
 
 type Row struct {
-	Name            string  `json:"name"`
-	Reachability    Reading `json:"reachability"`
-	HostObservation Reading `json:"hostObservation"`
-	WSLObservation  Reading `json:"wslObservation"`
-	ConfiguredSSH   Reading `json:"configuredSsh"`
-	Availability    Reading `json:"availability"`
-	Memory          Reading `json:"memory"`
-	Disk            Reading `json:"disk"`
-	Assignments     Reading `json:"assignments"`
-	Activity        Reading `json:"activity"`
+	Name              string  `json:"name"`
+	Reachability      Reading `json:"reachability"`
+	HostObservation   Reading `json:"hostObservation"`
+	WSLObservation    Reading `json:"wslObservation"`
+	ModeIntent        Reading `json:"modeIntent"`
+	RestartInhibition Reading `json:"restartInhibition"`
+	CollectionPolicy  Reading `json:"collectionPolicy"`
+	ConfiguredSSH     Reading `json:"configuredSsh"`
+	Availability      Reading `json:"availability"`
+	Memory            Reading `json:"memory"`
+	Disk              Reading `json:"disk"`
+	Assignments       Reading `json:"assignments"`
+	Activity          Reading `json:"activity"`
+	SourceProcess     Reading `json:"sourceProcess"`
 }
 
 type View struct {
@@ -58,13 +62,17 @@ func Unknown(detail string) Reading { return Reading{State: "unknown", Detail: d
 
 func emptyRow(name string) Row {
 	row := Row{Name: name, Reachability: Unknown("awaiting sample"),
-		HostObservation: Unknown("no maintained host-observation adapter bound"),
-		WSLObservation:  Unknown("no maintained WSL-observation adapter bound"),
-		ConfiguredSSH:   Unknown("awaiting configured Linux SSH probe"),
-		Availability:    Unknown("no maintained placement-availability producer bound"),
-		Memory:          Unknown("awaiting sample"), Disk: Unknown("awaiting sample"),
+		HostObservation:   Unknown("no maintained host-observation adapter bound"),
+		WSLObservation:    Unknown("no maintained WSL-observation adapter bound"),
+		ModeIntent:        Unknown("no maintained recorded-mode adapter bound"),
+		RestartInhibition: Unknown("no maintained restart-inhibition observation bound"),
+		CollectionPolicy:  Unknown("awaiting collection policy"),
+		ConfiguredSSH:     Unknown("awaiting configured Linux SSH probe"),
+		Availability:      Unknown("no maintained placement-availability producer bound"),
+		Memory:            Unknown("awaiting sample"), Disk: Unknown("awaiting sample"),
 		Assignments: Unknown("no aggregate Beads station-assignment contract supplied"),
 		Activity:    Unknown("App thread status has no supplied station mapping or CLI adapter")}
+	row.SourceProcess = Unknown("no maintained Source/process adapter supplied; native activity is independently scoped to its exact provider/thread/turn")
 	row.Reachability.Source = "SSH hostname-bound Linux observation"
 	row.ConfiguredSSH.Source = "configured Linux SSH probe"
 	row.ConfiguredSSH.Outcome = "pending"
@@ -163,7 +171,7 @@ func collect(ctx context.Context, stations []Station, fetch Collector, now func(
 			if publicationPending && projection == nil && publicationErr == nil {
 				publicationErr = fmt.Errorf("awaiting bounded observation publication")
 			}
-			return publicationEmitter(emit, projection, publicationErr, source.staleAfter)(view)
+			return publicationEmitterWithPolicy(emit, projection, publicationErr, source.staleAfter, source.nativeAllowed)(view)
 		}
 		return emit(view)
 	}

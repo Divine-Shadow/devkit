@@ -92,11 +92,16 @@ func decodeCurrentWorker(data []byte, b currentWorkerBinding, now time.Time) (Cu
 // Results settle independently: a slow route cannot withhold a healthy route's
 // update. The managed reader joins its subprocess group before returning.
 func observeCurrentWorkers(ctx context.Context, bindings []currentWorkerBinding, timeout time.Duration, read currentWorkerReader, accept func(workerUpdate) error) error {
+	return observeCurrentWorkersWithPolicy(ctx, bindings, timeout, read, nil, accept)
+}
+
+func observeCurrentWorkersWithPolicy(ctx context.Context, bindings []currentWorkerBinding, timeout time.Duration, read currentWorkerReader, beforeRead func(context.Context, currentWorkerBinding) error, accept func(workerUpdate) error) error {
 	type result struct {
 		binding currentWorkerBinding
 		worker  CurrentWorker
 		err     error
 		started string
+		skipped bool
 	}
 	results := make(chan result, len(bindings))
 	slots := make(chan struct{}, 4)
@@ -105,6 +110,12 @@ func observeCurrentWorkers(ctx context.Context, bindings []currentWorkerBinding,
 		group.Add(1)
 		go func(b currentWorkerBinding) {
 			defer group.Done()
+			if beforeRead != nil {
+				if err := beforeRead(ctx, b); err != nil {
+					results <- result{binding: b, err: err, skipped: true}
+					return
+				}
+			}
 			started := time.Now().UTC().Format(time.RFC3339Nano)
 			select {
 			case slots <- struct{}{}:
@@ -113,10 +124,11 @@ func observeCurrentWorkers(ctx context.Context, bindings []currentWorkerBinding,
 				return
 			}
 			defer func() { <-slots }()
+			started = time.Now().UTC().Format(time.RFC3339Nano)
 			bounded, stop := context.WithTimeout(ctx, timeout)
 			defer stop()
 			worker, err := read(bounded, b)
-			results <- result{b, worker, err, started}
+			results <- result{binding: b, worker: worker, err: err, started: started}
 		}(binding)
 	}
 	go func() { group.Wait(); close(results) }()
@@ -124,6 +136,9 @@ func observeCurrentWorkers(ctx context.Context, bindings []currentWorkerBinding,
 	for result := range results {
 		if errors.Is(result.err, errPublicationCleanup) {
 			failure = errPublicationCleanup
+		}
+		if result.skipped {
+			continue
 		}
 		update := workerUpdate{Workers: []CurrentWorker{result.worker}}
 		if result.err != nil {
@@ -137,7 +152,31 @@ func observeCurrentWorkers(ctx context.Context, bindings []currentWorkerBinding,
 }
 
 func automaticPublicationSource(cfg Config, stations []Station) *publicationSource {
-	return newObservationSource(cfg, stations, observationSourceDependencies{readFile: readRegularBytes, readWorker: readCurrentWorker, readNative: readNativeActivity, writeWorker: func(ctx context.Context, update workerUpdate) (*publication, error) {
+	return automaticSelectedPublicationSource(cfg, stations, stations)
+}
+
+func automaticSelectedPublicationSource(cfg Config, inventory, stations []Station) *publicationSource {
+	return automaticGuardedPublicationSource(cfg, inventory, stations, nil)
+}
+
+func automaticGuardedPublicationSource(cfg Config, inventory, stations []Station, guard *modeGuard) *publicationSource {
+	selected := map[string]bool{}
+	for _, station := range stations {
+		selected[station.Name] = true
+	}
+	var beforeRead func(context.Context, currentWorkerBinding) error
+	var nativeAllowed func(string) bool
+	if guard != nil {
+		beforeRead, nativeAllowed = guard.beforeRead, guard.nativeAllowed
+	}
+	return newObservationSource(cfg, inventory, observationSourceDependencies{includeStation: func(name string) bool {
+		if guard != nil {
+			if _, excluded := guard.excluded[name]; excluded {
+				return false
+			}
+		}
+		return selected[name]
+	}, beforeRead: beforeRead, nativeAllowed: nativeAllowed, readFile: readRegularBytes, readWorker: readCurrentWorker, readNative: readNativeActivity, writeWorker: func(ctx context.Context, update workerUpdate) (*publication, error) {
 		return updatePublication(ctx, cfg.PublicationPath, update)
 	}, writeNative: func(ctx context.Context, update nativeReadUpdate) (*publication, error) {
 		return updatePublication(ctx, cfg.PublicationPath, workerUpdate{NativeRead: &update})
