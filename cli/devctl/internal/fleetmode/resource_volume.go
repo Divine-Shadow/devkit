@@ -17,6 +17,16 @@ type resourceVolumeOps struct {
 // Identity checks are unchanged. Failure reporting stops at the first failed
 // operation, before any later native call can obscure its diagnostic.
 func readBoundResourceVolume(path string, ops resourceVolumeOps) (string, uint64, uint64, uint64, bool) {
+	return readResourceVolume(path, ops, false)
+}
+
+// A CIM pagefile path establishes an OS-volume association only. Retain and
+// revalidate the volume root; never open or claim the identity of the pagefile.
+func readAssociatedResourceVolume(path string, ops resourceVolumeOps) (string, uint64, uint64, uint64, bool) {
+	return readResourceVolume(path, ops, true)
+}
+
+func readResourceVolume(path string, ops resourceVolumeOps, volumeRoot bool) (string, uint64, uint64, uint64, bool) {
 	fail := func(stage string) (string, uint64, uint64, uint64, bool) {
 		if ops.failed != nil {
 			ops.failed(stage)
@@ -27,7 +37,11 @@ func readBoundResourceVolume(path string, ops resourceVolumeOps) (string, uint64
 	if expected == "" {
 		return fail("resolve_volume")
 	}
-	handle, ok := ops.open(path)
+	openPath := path
+	if volumeRoot {
+		openPath = expected
+	}
+	handle, ok := ops.open(openPath)
 	if !ok {
 		return fail("open_retained_file")
 	}
@@ -68,7 +82,7 @@ func readBoundResourceVolume(path string, ops resourceVolumeOps) (string, uint64
 	if !strings.EqualFold(mapped, actual) {
 		return fail("path_volume_changed")
 	}
-	current, ok := ops.open(path)
+	current, ok := ops.open(openPath)
 	if !ok {
 		return fail("reopen_file")
 	}

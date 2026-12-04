@@ -173,6 +173,7 @@ func parseWindowsResourceResult(output string, code int, station fleetmode.Stati
 			volume.TotalFreeBytes = failedWindowsVolumeFact(volume.TotalFreeBytes)
 			volume.TotalBytesForCaller = failedWindowsVolumeFact(volume.TotalBytesForCaller)
 		}
+		validateWindowsVolumeScope(volume, value.PagefileUsage, now, stale)
 	}
 	// Neither pagefile policy/maxima nor volume free warrants a future growth claim.
 	value.FuturePagefileGrowthBytes = fleetmode.ResourceFact[uint64]{State: "unknown", Source: "not supplied", Detail: "policy, configuration and volume free are not future commit capacity"}
@@ -193,6 +194,46 @@ func failedWindowsVolumeFact(value fleetmode.ResourceFact[uint64]) fleetmode.Res
 	return value
 }
 
+func validateWindowsVolumeScope(volume *fleetmode.BackingVolume, usage fleetmode.ResourceFact[[]fleetmode.PagefileUsage], now time.Time, stale time.Duration) {
+	valid := false
+	oldBinding := false
+	switch volume.IdentityScope {
+	case "": // Existing retained-file responses predate the explicit scope field.
+		valid = volume.BindingObservedAt == ""
+	case "retained_file":
+		valid = volume.Kind == "configured_wsl_vhd" && volume.BindingObservedAt == ""
+	case "cim_path_os_volume":
+		at, ok := sourceTime(volume.BindingObservedAt, now)
+		valid = ok && volume.Kind == "pagefile" && volume.BindingSource == "Win32_PageFileUsage.Name" && fleetmode.IsResourcePagefilePath(volume.ConfiguredPath) && fleetmode.IsResourceVolumeGUID(volume.VolumePath)
+		valid = valid && (usage.State == "current" || usage.State == "stale") && usage.Value != nil && usage.Source == "Win32_PageFileUsage (reported MB)" && usage.ObservedAt == volume.BindingObservedAt
+		if valid {
+			matches := 0
+			for _, row := range *usage.Value {
+				if strings.EqualFold(row.Name, volume.ConfiguredPath) {
+					matches++
+				}
+			}
+			valid = matches == 1
+		}
+		for _, fact := range []fleetmode.ResourceFact[uint64]{volume.AvailableToCallerBytes, volume.TotalFreeBytes, volume.TotalBytesForCaller} {
+			if fact.Value != nil {
+				counterAt, counterOK := sourceTime(fact.ObservedAt, now)
+				valid = valid && counterOK && !at.After(counterAt)
+			}
+		}
+		oldBinding = valid && now.Sub(at) > stale
+	}
+	for _, fact := range []*fleetmode.ResourceFact[uint64]{&volume.AvailableToCallerBytes, &volume.TotalFreeBytes, &volume.TotalBytesForCaller} {
+		if !valid {
+			fact.State = "unknown"
+			fact.Value = nil
+			fact.Detail = "unverified resource volume identity scope"
+		} else if oldBinding && fact.State == "current" {
+			fact.State = "stale"
+		}
+	}
+}
+
 // Typed ancestors retain encoding/json's field-name matching and strict envelope
 // validation. Only the optional volume diagnostic has an independent decoder.
 type windowsStationResourceWire struct {
@@ -203,9 +244,148 @@ type windowsResourcesWire struct {
 	fleetmode.WindowsResources
 	BackingVolumes []windowsVolumeWire `json:"backingVolumes"`
 }
+
+type windowsObjectMember struct {
+	name string
+	data json.RawMessage
+}
+
+func windowsObjectMembers(data []byte) ([]windowsObjectMember, error) {
+	d := json.NewDecoder(strings.NewReader(string(data)))
+	token, err := d.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, errors.New("invalid resource object")
+	}
+	var members []windowsObjectMember
+	for d.More() {
+		token, err = d.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return nil, errors.New("invalid resource member")
+		}
+		var raw json.RawMessage
+		if err = d.Decode(&raw); err != nil {
+			return nil, err
+		}
+		members = append(members, windowsObjectMember{key, raw})
+	}
+	if _, err = d.Token(); err != nil {
+		return nil, err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return nil, errors.New("trailing resource data")
+	}
+	return members, nil
+}
+
+func ambiguousWindowsPagefileUsage() fleetmode.ResourceFact[[]fleetmode.PagefileUsage] {
+	return fleetmode.ResourceFact[[]fleetmode.PagefileUsage]{State: "unknown", Source: "unverified runtime pagefile usage", Detail: "repeated or case-equivalent usage members are ambiguous"}
+}
+
+// Usage is now an association source. Do not let encoding/json merge two
+// independent observations, including sparse duplicate objects or fact members.
+func (w *windowsResourcesWire) UnmarshalJSON(data []byte) error {
+	members, err := windowsObjectMembers(data)
+	if err != nil {
+		return err
+	}
+	clean := []byte{'{'}
+	var usageRaw json.RawMessage
+	usageCount := 0
+	for _, member := range members {
+		if strings.EqualFold(member.name, "pagefileUsage") {
+			usageCount++
+			usageRaw = member.data
+		} else {
+			if len(clean) > 1 {
+				clean = append(clean, ',')
+			}
+			key, _ := json.Marshal(member.name)
+			clean = append(clean, key...)
+			clean = append(clean, ':')
+			clean = append(clean, member.data...)
+		}
+	}
+	clean = append(clean, '}')
+	type plain windowsResourcesWire
+	var value plain
+	d := json.NewDecoder(strings.NewReader(string(clean)))
+	d.DisallowUnknownFields()
+	if err = d.Decode(&value); err != nil {
+		return err
+	}
+	if usageCount > 1 {
+		value.PagefileUsage = ambiguousWindowsPagefileUsage()
+	} else if usageCount == 1 && strings.TrimSpace(string(usageRaw)) != "null" {
+		parts, err := windowsObjectMembers(usageRaw)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		ambiguous := false
+		var rowsRaw json.RawMessage
+		for _, part := range parts {
+			if strings.EqualFold(part.name, "value") {
+				rowsRaw = part.data
+			}
+			for _, key := range []string{"state", "source", "observedAt", "value", "detail"} {
+				if strings.EqualFold(part.name, key) {
+					if seen[key] {
+						ambiguous = true
+					}
+					seen[key] = true
+					break
+				}
+			}
+		}
+		if !ambiguous && len(rowsRaw) > 0 {
+			var rows []json.RawMessage
+			if err := json.Unmarshal(rowsRaw, &rows); err != nil {
+				return err
+			}
+			for _, row := range rows {
+				if strings.TrimSpace(string(row)) == "null" {
+					continue
+				}
+				columns, err := windowsObjectMembers(row)
+				if err != nil {
+					return err
+				}
+				seen := map[string]bool{}
+				for _, column := range columns {
+					for _, key := range []string{"name", "allocatedMB", "currentUsageMB", "peakUsageMB"} {
+						if strings.EqualFold(column.name, key) {
+							if seen[key] {
+								ambiguous = true
+							}
+							seen[key] = true
+							break
+						}
+					}
+				}
+			}
+		}
+		if ambiguous {
+			value.PagefileUsage = ambiguousWindowsPagefileUsage()
+		} else {
+			d := json.NewDecoder(strings.NewReader(string(usageRaw)))
+			d.DisallowUnknownFields()
+			if err = d.Decode(&value.PagefileUsage); err != nil {
+				return err
+			}
+		}
+	}
+	*w = windowsResourcesWire(value)
+	return nil
+}
+
 type windowsVolumeWire struct{ fleetmode.BackingVolume }
 
 func (v *windowsVolumeWire) UnmarshalJSON(data []byte) error {
+	*v = windowsVolumeWire{}
 	d := json.NewDecoder(strings.NewReader(string(data)))
 	token, err := d.Token()
 	if err != nil || token != json.Delim('{') {
@@ -213,6 +393,8 @@ func (v *windowsVolumeWire) UnmarshalJSON(data []byte) error {
 	}
 	fields := make(map[string]json.RawMessage)
 	var diagnostic json.RawMessage
+	identityFields := map[string]json.RawMessage{}
+	identityCounts := map[string]int{}
 	matches := 0
 	for d.More() {
 		token, err = d.Token()
@@ -230,6 +412,13 @@ func (v *windowsVolumeWire) UnmarshalJSON(data []byte) error {
 		if strings.EqualFold(key, "diagnostic") {
 			matches++
 			diagnostic = raw
+		} else if strings.EqualFold(key, "identityScope") || strings.EqualFold(key, "bindingObservedAt") {
+			folded := "identityscope"
+			if strings.EqualFold(key, "bindingObservedAt") {
+				folded = "bindingobservedat"
+			}
+			identityCounts[folded]++
+			identityFields[folded] = raw
 		} else {
 			fields[key] = raw
 		}
@@ -248,6 +437,33 @@ func (v *windowsVolumeWire) UnmarshalJSON(data []byte) error {
 	strict.DisallowUnknownFields()
 	if err = strict.Decode(&v.BackingVolume); err != nil {
 		return err
+	}
+	invalidIdentity := false
+	for key, raw := range identityFields {
+		var text *string
+		if identityCounts[key] != 1 || json.Unmarshal(raw, &text) != nil || text == nil {
+			invalidIdentity = true
+			continue
+		}
+		if key == "identityscope" {
+			if *text != "" && *text != "retained_file" && *text != "cim_path_os_volume" {
+				invalidIdentity = true
+			} else {
+				v.IdentityScope = *text
+			}
+		} else {
+			if *text != "" {
+				if _, err := time.Parse(time.RFC3339Nano, *text); err != nil {
+					invalidIdentity = true
+					continue
+				}
+			}
+			v.BindingObservedAt = *text
+		}
+	}
+	if invalidIdentity {
+		v.IdentityScope = "unverified_identity_metadata"
+		v.BindingObservedAt = ""
 	}
 	if matches > 1 {
 		v.Diagnostic = &fleetmode.ResourceDiagnostic{Stage: "unverified_diagnostic"}
@@ -336,6 +552,7 @@ func ageWindowsResourceReading(reading Reading, now time.Time) Reading {
 		v.AvailableToCallerBytes = ageWindowsFact(v.AvailableToCallerBytes, now, stale)
 		v.TotalFreeBytes = ageWindowsFact(v.TotalFreeBytes, now, stale)
 		v.TotalBytesForCaller = ageWindowsFact(v.TotalBytesForCaller, now, stale)
+		validateWindowsVolumeScope(v, value.PagefileUsage, now, stale)
 		states = append(states, v.AvailableToCallerBytes.State, v.TotalFreeBytes.State, v.TotalBytesForCaller.State)
 	}
 	reading.State = "unknown"

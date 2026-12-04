@@ -259,11 +259,11 @@ unconfirmed settlement is fatal to the collection, while a settled optional
 timeout remains resource-scoped unknown. No mode or WSL lifecycle runs in either
 child. The Windows SSH observation allows twelve seconds for bounded settlement.
 
-Before opening a backing file, the helper requires a fixed local drive and a
+Before opening a configured VHD backing file, the helper requires a fixed local drive and a
 local Volume GUID. It retains a metadata-only, non-reparse file handle, requires
 that handle's GUID to match, and selects the volume counter using that held
 handle's GUID. File identity and GUID are rechecked after the sample, including a new metadata open of the configured name while the original handle remains held. Mapped
-network drives, inaccessible pagefiles and unverified VHD inputs remain unknown.
+network drives and unverified VHD inputs remain unknown.
 Each emitted frame ages every resource fact from its own original source time;
 a slow unrelated station cannot keep old capacity marked current.
 
@@ -273,8 +273,40 @@ launch, timeout, exit and independent cleanup outcomes. These are observations,
 not a privilege diagnosis or permission to retry. No stderr or exception text is
 published. A failed volume stays unknown without erasing independent memory or
 pagefile facts. Retained-file, local-volume and pathname-reopen checks remain
-mandatory; this diagnostic does not substitute a volume-only identity claim.
+mandatory for the retained-file scope; a diagnostic does not establish capacity.
 Adopt the compatible reader before an agent emits the optional diagnostic.
+
+Pagefiles use a separate `identityScope: "cim_path_os_volume"` observation.
+The fixed `Win32_PageFileUsage.Name` path and its original `bindingObservedAt`
+identify the runtime CIM evidence. The helper resolves that absolute path to a
+fixed local volume GUID, opens only the GUID root directory for metadata, and
+checks its GUID and root-object identity before and after the space counters.
+It rechecks the original path's volume mapping and reopens the GUID root while
+retaining the first handle. A missing, remote, remapped or replaced volume is
+unknown. The active pagefile itself is never opened, retried or assigned a file
+identity by this scope. `retained_file` continues to identify the VHD path/SID
+checks. The consumer ages the CIM path binding independently of newer counters;
+neither a volume association nor available disk space establishes future commit
+growth. Adopt the compatible reader before emitting these additive scope fields.
+
+The reader joins the new scope to exactly one matching qualified local path in
+the same response's sanitized runtime `pagefileUsage`, with the same original
+observation time and fixed source. That binding cannot postdate the volume
+counters. Missing or conflicting usage invalidates only that volume. Optional
+scope/time members are decoded before duplicate keys can collapse: repeated
+identical or case-equivalent members, wrong JSON types and malformed times
+quarantine the affected volume rather than reverting to legacy file scope.
+Repeated or case-equivalent runtime `pagefileUsage` objects and repeated usage
+fact members are also ambiguous. Their fields are never merged to construct an
+association: usage and dependent OS-volume counters become unknown while
+independent memory and retained-file observations remain available.
+This also applies to repeated or case-equivalent row names and usage counters
+inside the raw usage array. Removing the isolated usage field preserves the
+original order and spelling of unrelated resource members.
+
+The separate native mapping contracts are
+[GetVolumePathNameW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumepathnamew)
+and [GetVolumeNameForVolumeMountPointW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumenameforvolumemountpointw).
 
 The API definitions are [PERFORMANCE_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-performance_information),
 [pagefile runtime usage](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pagefileusage),
