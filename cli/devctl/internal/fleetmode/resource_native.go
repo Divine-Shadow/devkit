@@ -13,11 +13,12 @@ import (
 const resourceNativeFlag = "--internal-resource-native-only"
 
 type resourceNativeRequest struct {
-	Operation string             `json:"operation"`
-	Kind      string             `json:"kind,omitempty"`
-	Path      string             `json:"path,omitempty"`
-	Source    string             `json:"source,omitempty"`
-	VHD       *VHDBackingBinding `json:"vhd,omitempty"`
+	BindingObservedAt string             `json:"bindingObservedAt,omitempty"`
+	Operation         string             `json:"operation"`
+	Kind              string             `json:"kind,omitempty"`
+	Path              string             `json:"path,omitempty"`
+	Source            string             `json:"source,omitempty"`
+	VHD               *VHDBackingBinding `json:"vhd,omitempty"`
 }
 type resourceNativeResponse struct {
 	Diagnostic *ResourceDiagnostic `json:"diagnostic,omitempty"`
@@ -105,6 +106,10 @@ func nativeVolumeObservation(request resourceNativeRequest, response resourceNat
 		return *response.Volume
 	}
 	value := unknownBackingVolume(request.Kind, request.Path, request.Source, "qualified local handle-bound volume unavailable")
+	if request.Kind == "pagefile" {
+		value.IdentityScope = "cim_path_os_volume"
+		value.BindingObservedAt = request.BindingObservedAt
+	}
 	value.Diagnostic = response.Diagnostic
 	return value
 }

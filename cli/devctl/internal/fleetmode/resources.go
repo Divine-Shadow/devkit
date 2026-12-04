@@ -32,6 +32,8 @@ type PagefileUsage struct {
 }
 
 type BackingVolume struct {
+	IdentityScope          string               `json:"identityScope,omitempty"`
+	BindingObservedAt      string               `json:"bindingObservedAt,omitempty"`
 	Diagnostic             *ResourceDiagnostic  `json:"diagnostic,omitempty"`
 	Kind                   string               `json:"kind"`
 	ConfiguredPath         string               `json:"configuredPath,omitempty"`
@@ -232,6 +234,25 @@ func volumeGUIDRoot(path string) string {
 		}
 	}
 	return path[:49]
+}
+
+// IsResourceVolumeGUID reports an exact local volume GUID root, with no suffix.
+func IsResourceVolumeGUID(path string) bool {
+	return path != "" && volumeGUIDRoot(path) == path
+}
+
+// IsResourcePagefilePath accepts a qualified local drive path without alternate
+// streams, relative components, separators or Win32 name-normalization aliases.
+func IsResourcePagefilePath(path string) bool {
+	if !validLocalWindowsPath(path) || strings.ContainsAny(path[3:], `:/?*"<>|`) {
+		return false
+	}
+	for _, component := range strings.Split(path[3:], `\`) {
+		if component == "" || component == "." || component == ".." || strings.HasSuffix(component, ".") || strings.HasSuffix(component, " ") {
+			return false
+		}
+	}
+	return true
 }
 
 func validVHDBacking(binding VHDBackingBinding) bool {

@@ -161,13 +161,27 @@ func heldVolume(handle syscall.Handle, r *volumeDiagnosticRecorder) string {
 	return value
 }
 func openResourceFile(path string, r *volumeDiagnosticRecorder) (syscall.Handle, syscall.ByHandleFileInformation, bool) {
+	return openResourceObject(path, r, false)
+}
+func openResourceVolumeRoot(path string, r *volumeDiagnosticRecorder) (syscall.Handle, syscall.ByHandleFileInformation, bool) {
+	if path == "" || volumeGUIDRoot(path) != path {
+		r.note("volume_root_validation", "", nil, nil)
+		return syscall.InvalidHandle, syscall.ByHandleFileInformation{}, false
+	}
+	return openResourceObject(path, r, true)
+}
+func openResourceObject(path string, r *volumeDiagnosticRecorder, directory bool) (syscall.Handle, syscall.ByHandleFileInformation, bool) {
 	var info syscall.ByHandleFileInformation
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		r.note("path_encoding", "", nil, nil)
 		return syscall.InvalidHandle, info, false
 	}
-	handle, err := syscall.CreateFile(name, 0x80, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, 0x00200000, 0)
+	flags := uint32(0x00200000) // OPEN_REPARSE_POINT; never follow an unexpected object.
+	if directory {
+		flags |= 0x02000000
+	} // BACKUP_SEMANTICS opens directories; no privilege is enabled.
+	handle, err := syscall.CreateFile(name, 0x80, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, flags, 0)
 	if err != nil {
 		r.native("file_open", "CreateFileW", err, nil)
 		return syscall.InvalidHandle, info, false
@@ -177,7 +191,8 @@ func openResourceFile(path string, r *volumeDiagnosticRecorder) (syscall.Handle,
 		syscall.CloseHandle(handle)
 		return syscall.InvalidHandle, info, false
 	}
-	if info.FileAttributes&(syscall.FILE_ATTRIBUTE_DIRECTORY|0x400) != 0 {
+	isDirectory := info.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0
+	if isDirectory != directory || info.FileAttributes&0x400 != 0 {
 		value := uint64(info.FileAttributes)
 		r.note("file_kind", "GetFileInformationByHandle", nil, &value)
 		syscall.CloseHandle(handle)
@@ -256,7 +271,22 @@ func observeNativeResource(request resourceNativeRequest) (resourceNativeRespons
 		}
 	}
 	diagnostic := &volumeDiagnosticRecorder{}
-	actual, available, total, free, ok := readBoundResourceVolume(request.Path, nativeVolumeOps(diagnostic))
+	ops := nativeVolumeOps(diagnostic)
+	reader := readBoundResourceVolume
+	if request.Kind == "pagefile" {
+		if request.Source != "Win32_PageFileUsage.Name" || !IsResourcePagefilePath(request.Path) || !validResourceTime(request.BindingObservedAt, time.Now()) {
+			return resourceNativeResponse{Diagnostic: &ResourceDiagnostic{Stage: "pagefile_source_validation"}}, false
+		}
+		ops.open = func(path string) (resourceVolumeHandle, bool) {
+			handle, _, ok := openResourceVolumeRoot(path, diagnostic)
+			if !ok {
+				return nil, false
+			}
+			return windowsResourceHandle{handle: handle, diagnostic: diagnostic}, true
+		}
+		reader = readAssociatedResourceVolume
+	}
+	actual, available, total, free, ok := reader(request.Path, ops)
 	if !ok {
 		return resourceNativeResponse{Diagnostic: diagnostic.first}, false
 	}
@@ -266,6 +296,11 @@ func observeNativeResource(request resourceNativeRequest) (resourceNativeRespons
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	result := unknownBackingVolume(request.Kind, request.Path, request.Source, "")
 	result.VolumePath = actual
+	result.IdentityScope = "retained_file"
+	if request.Kind == "pagefile" {
+		result.IdentityScope = "cim_path_os_volume"
+		result.BindingObservedAt = request.BindingObservedAt
+	}
 	result.AvailableToCallerBytes = currentResource("GetDiskFreeSpaceExW caller available", at, available)
 	result.TotalFreeBytes = currentResource("GetDiskFreeSpaceExW volume free", at, free)
 	result.TotalBytesForCaller = currentResource("GetDiskFreeSpaceExW caller total (quota adjusted)", at, total)
@@ -299,7 +334,7 @@ func (o *windowsOps) ObserveResources(parent context.Context) WindowsResources {
 			if result.CleanupFailed {
 				break
 			}
-			readVolume(resourceNativeRequest{Operation: "volume", Kind: "pagefile", Path: pagefile.Name, Source: "Win32_PageFileUsage.Name"})
+			readVolume(resourceNativeRequest{Operation: "volume", Kind: "pagefile", Path: pagefile.Name, Source: "Win32_PageFileUsage.Name", BindingObservedAt: result.PagefileUsage.ObservedAt})
 		}
 	}
 	if o.cfg.VHDBacking == nil {

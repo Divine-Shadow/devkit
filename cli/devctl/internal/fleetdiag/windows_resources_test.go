@@ -369,3 +369,265 @@ func TestCaseFoldedVolumeDiagnosticsAreIndependentAndConservative(t *testing.T) 
 		}
 	}
 }
+
+func TestPagefileOSVolumeScopeAndSourceTimeStayIndependent(t *testing.T) {
+	now := time.Now().UTC()
+	station := statusFixtureStation()
+	current := windowsFact(now.Format(time.RFC3339Nano), uint64(42))
+	volume := fleetmode.BackingVolume{Kind: "pagefile", IdentityScope: "cim_path_os_volume", BindingObservedAt: now.Add(-50 * time.Second).Format(time.RFC3339Nano), ConfiguredPath: `C:\pagefile.sys`, BindingSource: "Win32_PageFileUsage.Name", VolumePath: `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, AvailableToCallerBytes: current, TotalFreeBytes: current, TotalBytesForCaller: current}
+	parse := func(v fleetmode.BackingVolume) Reading {
+		usage := windowsFact(volume.BindingObservedAt, []fleetmode.PagefileUsage{{Name: volume.ConfiguredPath}})
+		usage.Source = "Win32_PageFileUsage (reported MB)"
+		wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current, PagefileUsage: usage, BackingVolumes: []fleetmode.BackingVolume{v}}}
+		data, _ := json.Marshal(wire)
+		return parseWindowsResources(string(data), station, now, time.Minute)
+	}
+	reading := parse(volume)
+	initial := reading.Value.(fleetmode.WindowsResources)
+	if initial.BackingVolumes[0].TotalFreeBytes.State != "current" {
+		t.Fatal("valid OS-volume association rejected")
+	}
+	aged := ageWindowsResourceReading(reading, now.Add(11*time.Second)).Value.(fleetmode.WindowsResources)
+	if aged.BackingVolumes[0].TotalFreeBytes.State != "stale" || aged.PhysicalAvailableBytes.State != "current" {
+		t.Fatal("old CIM association refreshed by newer counters or erased independent memory")
+	}
+	for _, change := range []string{"unknown_scope", "missing_source_time", "wrong_kind", "wrong_source", "wrong_guid", "future_source", "wrong_retained_scope"} {
+		t.Run(change, func(t *testing.T) {
+			v := volume
+			switch change {
+			case "unknown_scope":
+				v.IdentityScope = "pagefile_file_identity"
+			case "wrong_retained_scope":
+				v.IdentityScope = "retained_file"
+			case "missing_source_time":
+				v.BindingObservedAt = ""
+			case "wrong_kind":
+				v.Kind = "configured_wsl_vhd"
+			case "wrong_source":
+				v.BindingSource = "unverified path"
+			case "wrong_guid":
+				v.VolumePath = `C:\`
+			case "future_source":
+				v.BindingObservedAt = now.Add(time.Hour).Format(time.RFC3339Nano)
+			}
+			got := parse(v).Value.(fleetmode.WindowsResources)
+			if got.BackingVolumes[0].TotalFreeBytes.Value != nil || got.PhysicalAvailableBytes.State != "current" {
+				t.Fatal("invalid scope admitted capacity or erased memory")
+			}
+		})
+	}
+}
+
+func TestPagefileVolumeRequiresSameEnvelopeRuntimeAssociation(t *testing.T) {
+	now := time.Now().UTC()
+	station := statusFixtureStation()
+	at := now.Format(time.RFC3339Nano)
+	current := windowsFact(at, uint64(42))
+	for _, change := range []string{"missing", "duplicate", "wrong_path", "wrong_time", "wrong_source", "malformed_name", "later_than_counters", "relative", "unc", "alternate_stream", "dot_component", "name_alias"} {
+		t.Run(change, func(t *testing.T) {
+			v := fleetmode.BackingVolume{Kind: "pagefile", IdentityScope: "cim_path_os_volume", BindingObservedAt: at, ConfiguredPath: `C:\pagefile.sys`, BindingSource: "Win32_PageFileUsage.Name", VolumePath: `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, AvailableToCallerBytes: current, TotalFreeBytes: current, TotalBytesForCaller: current}
+			usage := windowsFact(at, []fleetmode.PagefileUsage{{Name: v.ConfiguredPath}})
+			usage.Source = "Win32_PageFileUsage (reported MB)"
+			switch change {
+			case "missing":
+				usage.Value = nil
+			case "duplicate":
+				*usage.Value = append(*usage.Value, fleetmode.PagefileUsage{Name: `c:\PAGEFILE.sys`})
+			case "wrong_path":
+				(*usage.Value)[0].Name = `D:\pagefile.sys`
+			case "wrong_time":
+				usage.ObservedAt = now.Add(-time.Second).Format(time.RFC3339Nano)
+			case "wrong_source":
+				usage.Source = "asserted path"
+			case "malformed_name":
+				(*usage.Value)[0].Name = "\n"
+			case "later_than_counters":
+				usage.ObservedAt = now.Add(time.Second).Format(time.RFC3339Nano)
+				v.BindingObservedAt = usage.ObservedAt
+			case "relative":
+				v.ConfiguredPath = `pagefile.sys`
+			case "unc":
+				v.ConfiguredPath = `\\host\share\pagefile.sys`
+			case "alternate_stream":
+				v.ConfiguredPath = `C:\pagefile.sys:stream`
+			case "dot_component":
+				v.ConfiguredPath = `C:\dir\..\pagefile.sys`
+			case "name_alias":
+				v.ConfiguredPath = `C:\pagefile.sys.`
+			}
+			if change == "relative" || change == "unc" || change == "alternate_stream" || change == "dot_component" || change == "name_alias" {
+				(*usage.Value)[0].Name = v.ConfiguredPath
+			}
+			independent := fleetmode.BackingVolume{Kind: "configured_wsl_vhd", BindingSource: "existing retained file", TotalFreeBytes: current}
+			wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current, PagefileUsage: usage, BackingVolumes: []fleetmode.BackingVolume{v, independent}}}
+			data, _ := json.Marshal(wire)
+			got := parseWindowsResources(string(data), station, now, time.Minute).Value.(fleetmode.WindowsResources)
+			if got.BackingVolumes[0].TotalFreeBytes.Value != nil || got.PhysicalAvailableBytes.State != "current" || got.BackingVolumes[1].TotalFreeBytes.State != "current" {
+				t.Fatal("bad association admitted counters or erased independent facts")
+			}
+		})
+	}
+}
+
+func TestOptionalVolumeIdentityMetadataDoesNotFallBackOnAmbiguity(t *testing.T) {
+	now := time.Now().UTC()
+	station := statusFixtureStation()
+	current := windowsFact(now.Format(time.RFC3339Nano), uint64(42))
+	wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current, BackingVolumes: []fleetmode.BackingVolume{{Kind: "pagefile", BindingSource: "legacy retained file", TotalFreeBytes: current}, {Kind: "configured_wsl_vhd", BindingSource: "independent retained file", TotalFreeBytes: current}}}}
+	data, _ := json.Marshal(wire)
+	for _, test := range []struct {
+		name, fields string
+		valid        bool
+	}{
+		{"legacy_absent", ``, true},
+		{"legacy_single_empty", `"identityScope":"",`, true},
+		{"legacy_single_empty_time", `"bindingObservedAt":"",`, true},
+		{"scope_same_key", `"identityScope":"cim_path_os_volume","identityScope":"",`, false},
+		{"scope_reverse", `"identityScope":"","identityScope":"cim_path_os_volume",`, false},
+		{"scope_case_alias", `"IdentityScope":"cim_path_os_volume","identityScope":"",`, false},
+		{"time_same_key", `"bindingObservedAt":"2026-12-04T00:00:00Z","bindingObservedAt":"",`, false},
+		{"time_reverse", `"bindingObservedAt":"","bindingObservedAt":"2026-12-04T00:00:00Z",`, false},
+		{"time_case_alias", `"BindingObservedAt":"2026-12-04T00:00:00Z","bindingObservedAt":"",`, false},
+		{"scope_number", `"identityScope":3,`, false},
+		{"scope_null", `"identityScope":null,`, false},
+		{"time_object", `"bindingObservedAt":{},`, false},
+		{"time_null", `"bindingObservedAt":null,`, false},
+	} {
+		for _, parentCase := range []bool{false, true} {
+			t.Run(test.name, func(t *testing.T) {
+				input := strings.Replace(string(data), `"backingVolumes":[{`, `"backingVolumes":[{`+test.fields, 1)
+				if parentCase {
+					input = strings.Replace(input, `"resources":`, `"Resources":`, 1)
+					input = strings.Replace(input, `"backingVolumes":`, `"BackingVolumes":`, 1)
+				}
+				reading := parseWindowsResources(input, station, now, time.Minute)
+				got, ok := reading.Value.(fleetmode.WindowsResources)
+				if !ok || got.PhysicalAvailableBytes.State != "current" || got.BackingVolumes[1].TotalFreeBytes.State != "current" {
+					t.Fatalf("identity field discarded independent facts: %+v", reading)
+				}
+				if (got.BackingVolumes[0].TotalFreeBytes.Value != nil) != test.valid {
+					t.Fatal("ambiguous identity metadata fell back to legacy capacity")
+				}
+			})
+		}
+	}
+}
+
+func TestDuplicateRuntimeUsageCannotMergeAssociationEvidence(t *testing.T) {
+	now := time.Now().UTC()
+	at := now.Format(time.RFC3339Nano)
+	station := statusFixtureStation()
+	current := windowsFact(at, uint64(42))
+	usage := windowsFact(at, []fleetmode.PagefileUsage{{Name: `D:\unrelated.sys`}})
+	usage.Source = "Win32_PageFileUsage (reported MB)"
+	volume := fleetmode.BackingVolume{Kind: "pagefile", IdentityScope: "cim_path_os_volume", BindingObservedAt: at, ConfiguredPath: `C:\pagefile.sys`, BindingSource: "Win32_PageFileUsage.Name", VolumePath: `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, TotalFreeBytes: current}
+	wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current, PagefileUsage: usage, BackingVolumes: []fleetmode.BackingVolume{volume, {Kind: "configured_wsl_vhd", BindingSource: "independent retained VHD", TotalFreeBytes: current}, {Kind: "pagefile", BindingSource: "legacy retained pagefile", TotalFreeBytes: current}}}}
+	data, _ := json.Marshal(wire)
+	full, _ := json.Marshal(usage)
+	sparse := `{"value":[{"name":"C:\\pagefile.sys","allocatedMB":null,"currentUsageMB":null,"peakUsageMB":null}]}`
+	matching := usage
+	matching.Value = &[]fleetmode.PagefileUsage{{Name: `C:\pagefile.sys`}}
+	single, _ := json.Marshal(matching)
+	baseField := `"pagefileUsage":` + string(full)
+	parts := strings.TrimSuffix(string(full), "}") + `,"Value":[{"name":"C:\\pagefile.sys"}]}`
+	for _, test := range []struct {
+		name, replacement string
+		ambiguous         bool
+		admitted          bool
+	}{
+		{"canonical_sparse", baseField + `,"pagefileUsage":` + sparse, true, false},
+		{"canonical_reverse", `"pagefileUsage":` + sparse + `,` + baseField, true, false},
+		{"alias_sparse", baseField + `,"PagefileUsage":` + sparse, true, false},
+		{"alias_reverse", `"PagefileUsage":` + sparse + `,` + baseField, true, false},
+		{"duplicate_fact_value", `"pagefileUsage":` + parts, true, false},
+		{"single_coherent", `"pagefileUsage":` + string(single), false, true},
+		{"single_unrelated", baseField, false, false},
+		{"null_legacy", `"pagefileUsage":null`, false, false},
+	} {
+		for _, ancestorCase := range []bool{false, true} {
+			t.Run(test.name, func(t *testing.T) {
+				input := strings.Replace(string(data), baseField, test.replacement, 1)
+				if ancestorCase {
+					input = strings.Replace(input, `"resources":`, `"Resources":`, 1)
+				}
+				reading := parseWindowsResources(input, station, now, time.Minute)
+				got, ok := reading.Value.(fleetmode.WindowsResources)
+				if !ok || got.PhysicalAvailableBytes.State != "current" || got.BackingVolumes[1].TotalFreeBytes.State != "current" || got.BackingVolumes[2].TotalFreeBytes.State != "current" {
+					t.Fatalf("duplicate usage discarded independent observations: %+v", reading)
+				}
+				if test.ambiguous && (got.PagefileUsage.State != "unknown" || got.PagefileUsage.Value != nil) {
+					t.Fatal("duplicate usage became a merged current fact")
+				}
+				if (got.BackingVolumes[0].TotalFreeBytes.Value != nil) != test.admitted {
+					t.Fatal("incoherent usage admitted OS-volume association")
+				}
+			})
+		}
+	}
+}
+
+func TestRuntimePagefileRowsCannotMergeNameAliases(t *testing.T) {
+	now := time.Now().UTC()
+	at := now.Format(time.RFC3339Nano)
+	station := statusFixtureStation()
+	current := windowsFact(at, uint64(42))
+	usage := windowsFact(at, []fleetmode.PagefileUsage{{Name: `C:\pagefile.sys`}})
+	usage.Source = "Win32_PageFileUsage (reported MB)"
+	volume := fleetmode.BackingVolume{Kind: "pagefile", IdentityScope: "cim_path_os_volume", BindingObservedAt: at, ConfiguredPath: `C:\pagefile.sys`, BindingSource: "Win32_PageFileUsage.Name", VolumePath: `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, TotalFreeBytes: current}
+	wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current, PagefileUsage: usage, BackingVolumes: []fleetmode.BackingVolume{volume, {Kind: "configured_wsl_vhd", BindingSource: "independent retained file", TotalFreeBytes: current}}}}
+	data, _ := json.Marshal(wire)
+	oldUsage, _ := json.Marshal(usage)
+	quotedAt, _ := json.Marshal(at)
+	for _, test := range []struct {
+		name, row string
+		admitted  bool
+		unknown   bool
+	}{
+		{"alias_name", `{"name":"D:\\wrong.sys","Name":"C:\\pagefile.sys"}`, false, true},
+		{"reverse_alias_name", `{"Name":"C:\\pagefile.sys","name":"D:\\wrong.sys"}`, false, true},
+		{"duplicate_name", `{"name":"D:\\wrong.sys","name":"C:\\pagefile.sys"}`, false, true},
+		{"reverse_duplicate_name", `{"name":"C:\\pagefile.sys","name":"D:\\wrong.sys"}`, false, true},
+		{"equal_duplicate_name", `{"name":"C:\\pagefile.sys","name":"C:\\pagefile.sys"}`, false, true},
+		{"duplicate_usage_counter", `{"name":"C:\\pagefile.sys","allocatedMB":1,"AllocatedMB":2}`, false, true},
+		{"single_name", `{"Name":"C:\\pagefile.sys"}`, true, false},
+		{"null_row", `null`, false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rawUsage := `{"state":"current","source":"Win32_PageFileUsage (reported MB)","observedAt":` + string(quotedAt) + `,"value":[` + test.row + `]}`
+			input := strings.Replace(string(data), `"pagefileUsage":`+string(oldUsage), `"PagefileUsage":`+rawUsage, 1)
+			reading := parseWindowsResources(input, station, now, time.Minute)
+			got, ok := reading.Value.(fleetmode.WindowsResources)
+			if !ok || got.PhysicalAvailableBytes.State != "current" || got.BackingVolumes[1].TotalFreeBytes.State != "current" {
+				t.Fatalf("row ambiguity erased unrelated facts: %+v", reading)
+			}
+			if test.unknown && (got.PagefileUsage.State != "unknown" || got.PagefileUsage.Value != nil) {
+				t.Fatal("row aliases merged into an authoritative usage fact")
+			}
+			if (got.BackingVolumes[0].TotalFreeBytes.Value != nil) != test.admitted {
+				t.Fatal("unverified row name admitted association")
+			}
+		})
+	}
+}
+
+func TestRemovingUsagePreservesOtherResourceMemberOrder(t *testing.T) {
+	now := time.Now().UTC()
+	station := statusFixtureStation()
+	current := windowsFact(now.Format(time.RFC3339Nano), uint64(42))
+	wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current}}
+	data, _ := json.Marshal(wire)
+	fact, _ := json.Marshal(current)
+	original := `"physicalAvailableBytes":` + string(fact)
+	for _, replacement := range []string{original + `,"PhysicalAvailableBytes":{"value":77}`, `"PhysicalAvailableBytes":{"value":77},` + original, original + `,"physicalAvailableBytes":{"value":77}`} {
+		input := strings.Replace(string(data), original, replacement, 1)
+		var ordinary fleetmode.StationResult
+		if err := json.Unmarshal([]byte(input), &ordinary); err != nil {
+			t.Fatal(err)
+		}
+		reading := parseWindowsResources(input, station, now, time.Minute)
+		got, ok := reading.Value.(fleetmode.WindowsResources)
+		if !ok || got.PhysicalAvailableBytes.Value == nil || *got.PhysicalAvailableBytes.Value != *ordinary.Resources.PhysicalAvailableBytes.Value {
+			t.Fatalf("unrelated resource members were collapsed or reordered: %+v", reading)
+		}
+	}
+}
