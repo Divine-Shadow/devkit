@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -236,5 +237,135 @@ func TestLowTimeoutCLIRetainsLateResourceCleanupAndFacts(t *testing.T) {
 	resources, ok := final.Stations[0].WindowsResources.Value.(map[string]any)
 	if !ok || resources["physicalAvailableBytes"].(map[string]any)["value"] != float64(42) {
 		t.Fatal("late verified partial facts were discarded")
+	}
+}
+
+func TestNativeVolumeDiagnosticKeepsPartialFactsAndNumericCause(t *testing.T) {
+	now := time.Now().UTC()
+	at := now.Format(time.RFC3339Nano)
+	station := statusFixtureStation()
+	nativeCode := uint32(5)
+	exit := 1
+	diagnostic := &fleetmode.ResourceDiagnostic{Stage: "file_open", Phase: "open_retained_file", API: "CreateFileW", NativeError: &nativeCode, HelperOutcome: "exit_failed", HelperExitCode: &exit, CleanupOutcome: "settled"}
+	current := windowsFact(at, uint64(100))
+	resources := fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: windowsFact(at, uint64(42)), PagefileUsage: windowsFact(at, []fleetmode.PagefileUsage{}), BackingVolumes: []fleetmode.BackingVolume{{Kind: "pagefile", ConfiguredPath: "C:\\pagefile.sys", BindingSource: "Win32_PageFileUsage.Name", Diagnostic: diagnostic, AvailableToCallerBytes: current, TotalFreeBytes: current, TotalBytesForCaller: current}, {Kind: "pagefile", BindingSource: "independent volume", AvailableToCallerBytes: current, TotalFreeBytes: current, TotalBytesForCaller: current}}}
+	parse := func() fleetmode.WindowsResources {
+		data, _ := json.Marshal(fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &resources})
+		reading := parseWindowsResourceResult(string(data), 0, station, now, time.Minute)
+		value, ok := reading.Value.(fleetmode.WindowsResources)
+		if !ok {
+			t.Fatalf("partial result rejected: %+v", reading)
+		}
+		return value
+	}
+	got := parse()
+	for _, fact := range []fleetmode.ResourceFact[uint64]{got.BackingVolumes[0].AvailableToCallerBytes, got.BackingVolumes[0].TotalFreeBytes, got.BackingVolumes[0].TotalBytesForCaller} {
+		if fact.State != "unknown" || fact.Value != nil {
+			t.Fatal("failed volume retained capacity")
+		}
+	}
+	if got.BackingVolumes[1].TotalFreeBytes.State != "current" || got.PagefileUsage.State != "current" {
+		t.Fatal("failure erased independent volume or pagefile fact")
+	}
+	d := got.BackingVolumes[0].Diagnostic
+	if got.PhysicalAvailableBytes.State != "current" || got.BackingVolumes[0].TotalFreeBytes.Value != nil || d == nil || d.Stage != "file_open" || *d.NativeError != 5 || d.HelperOutcome != "exit_failed" || *d.HelperExitCode != 1 {
+		t.Fatal("volume cause erased independent physical fact or created backing capacity")
+	}
+	diagnostic.Stage = "raw failure C:\\private"
+	got = parse()
+	if got.BackingVolumes[0].Diagnostic.Stage != "unverified_diagnostic" || got.BackingVolumes[0].Diagnostic.NativeError != nil || got.PhysicalAvailableBytes.State != "current" {
+		t.Fatal("unsafe diagnostic leaked or erased valid unrelated data")
+	}
+}
+
+func TestMalformedVolumeDiagnosticPreservesStrictIndependentFacts(t *testing.T) {
+	now := time.Now().UTC()
+	station := statusFixtureStation()
+	current := windowsFact(now.Format(time.RFC3339Nano), uint64(42))
+	wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current, BackingVolumes: []fleetmode.BackingVolume{{Kind: "pagefile", BindingSource: "verified path", TotalFreeBytes: current}}}}
+	data, _ := json.Marshal(wire)
+	var envelope map[string]json.RawMessage
+	json.Unmarshal(data, &envelope)
+	var resources map[string]json.RawMessage
+	json.Unmarshal(envelope["resources"], &resources)
+	var volumes []map[string]json.RawMessage
+	json.Unmarshal(resources["backingVolumes"], &volumes)
+	for _, malformed := range []string{`"wrong type"`, `{"stage":3}`, `{"stage":"file_open","unknownMember":true}`, `{"stage":"file_open","nativeError":"five"}`} {
+		t.Run(malformed, func(t *testing.T) {
+			volumes[0]["diagnostic"] = json.RawMessage(malformed)
+			resources["backingVolumes"], _ = json.Marshal(volumes)
+			envelope["resources"], _ = json.Marshal(resources)
+			encoded, _ := json.Marshal(envelope)
+			got := parseWindowsResources(string(encoded), station, now, time.Minute)
+			value, ok := got.Value.(fleetmode.WindowsResources)
+			if !ok || value.PhysicalAvailableBytes.State != "current" || value.BackingVolumes[0].Diagnostic.Stage != "unverified_diagnostic" || value.BackingVolumes[0].TotalFreeBytes.Value != nil {
+				t.Fatalf("optional diagnostic erased unrelated facts or retained failed capacity: %+v", got)
+			}
+		})
+	}
+	for _, scope := range []string{"station", "resources", "volume"} {
+		t.Run("strict_"+scope, func(t *testing.T) {
+			var object map[string]any
+			json.Unmarshal(data, &object)
+			switch scope {
+			case "station":
+				object["unknownMember"] = true
+			case "resources":
+				object["resources"].(map[string]any)["unknownMember"] = true
+			case "volume":
+				object["resources"].(map[string]any)["backingVolumes"].([]any)[0].(map[string]any)["unknownMember"] = true
+			}
+			encoded, _ := json.Marshal(object)
+			if got := parseWindowsResources(string(encoded), station, now, time.Minute); got.Value != nil {
+				t.Fatalf("strict envelope widened: %+v", got)
+			}
+		})
+	}
+	for _, malformed := range []string{`null`, `{"resources":null}`, `{"resources":{"backingVolumes":[null]}}`} {
+		if got := parseWindowsResources(malformed, station, now, time.Minute); got.Value != nil {
+			t.Fatalf("invalid envelope accepted: %+v", got)
+		}
+	}
+}
+
+func TestCaseFoldedVolumeDiagnosticsAreIndependentAndConservative(t *testing.T) {
+	now := time.Now().UTC()
+	station := statusFixtureStation()
+	current := windowsFact(now.Format(time.RFC3339Nano), uint64(42))
+	wire := fleetmode.StationResult{Name: station.Name, Hostname: station.ExpectedHostname, Mode: "resources", Resources: &fleetmode.WindowsResources{SchemaVersion: 1, PhysicalAvailableBytes: current, BackingVolumes: []fleetmode.BackingVolume{{Kind: "pagefile", BindingSource: "verified path", AvailableToCallerBytes: current, TotalFreeBytes: current, TotalBytesForCaller: current}}}}
+	data, _ := json.Marshal(wire)
+	for _, test := range []struct{ name, fields, stage string }{
+		{"valid", `"Diagnostic":{"stage":"file_open"}`, "file_open"},
+		{"malformed", `"DIAGNOSTIC":{"stage":3}`, "unverified_diagnostic"},
+		{"unknown", `"dIaGnOsTiC":{"stage":"file_open","extra":true}`, "unverified_diagnostic"},
+		{"collision", `"diagnostic":null,"Diagnostic":{"stage":"file_open"}`, "unverified_diagnostic"},
+		{"reverse_collision", `"Diagnostic":{"stage":"file_open"},"diagnostic":null`, "unverified_diagnostic"},
+		{"identical_collision", `"diagnostic":{"stage":"file_open"},"diagnostic":null`, "unverified_diagnostic"},
+		{"reverse_identical_collision", `"diagnostic":null,"diagnostic":{"stage":"file_open"}`, "unverified_diagnostic"},
+	} {
+		for _, parentVariant := range []bool{false, true} {
+			t.Run(test.name, func(t *testing.T) {
+				// Insert raw keys to preserve both distinct spellings and their order.
+				input := strings.Replace(string(data), `"backingVolumes":[{`, `"backingVolumes":[{`+test.fields+`,`, 1)
+				if parentVariant {
+					input = strings.Replace(input, `"resources":`, `"ReSoUrCeS":`, 1)
+					input = strings.Replace(input, `"backingVolumes":`, `"BackingVolumes":`, 1)
+				}
+				got := parseWindowsResources(input, station, now, time.Minute)
+				value, ok := got.Value.(fleetmode.WindowsResources)
+				if !ok || value.PhysicalAvailableBytes.State != "current" {
+					t.Fatalf("lost independent facts: %+v", got)
+				}
+				volume := value.BackingVolumes[0]
+				if volume.Diagnostic == nil || volume.Diagnostic.Stage != test.stage {
+					t.Fatalf("diagnostic bypass: %+v", volume)
+				}
+				for _, fact := range []fleetmode.ResourceFact[uint64]{volume.AvailableToCallerBytes, volume.TotalFreeBytes, volume.TotalBytesForCaller} {
+					if fact.Value != nil || fact.State != "unknown" {
+						t.Fatal("case variant retained failed capacity")
+					}
+				}
+			})
+		}
 	}
 }

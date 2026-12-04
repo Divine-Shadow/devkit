@@ -267,6 +267,15 @@ network drives, inaccessible pagefiles and unverified VHD inputs remain unknown.
 Each emitted frame ages every resource fact from its own original source time;
 a slow unrelated station cannot keep old capacity marked current.
 
+An unavailable backing volume can include a `diagnostic` with the first failed
+stage, fixed native API name, numeric native error/result, and the helper's
+launch, timeout, exit and independent cleanup outcomes. These are observations,
+not a privilege diagnosis or permission to retry. No stderr or exception text is
+published. A failed volume stays unknown without erasing independent memory or
+pagefile facts. Retained-file, local-volume and pathname-reopen checks remain
+mandatory; this diagnostic does not substitute a volume-only identity claim.
+Adopt the compatible reader before an agent emits the optional diagnostic.
+
 The API definitions are [PERFORMANCE_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-performance_information),
 [pagefile runtime usage](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pagefileusage),
 [configured pagefile settings](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pagefilesetting),
