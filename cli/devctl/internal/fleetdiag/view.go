@@ -52,12 +52,27 @@ type Row struct {
 	Activity          Reading `json:"activity"`
 	SourceProcess     Reading `json:"sourceProcess"`
 	WindowsResources  Reading `json:"windowsResources"`
+	ResourceProfiles  Reading `json:"resourceProfiles"`
 }
 
 type View struct {
 	RefreshedAt time.Time `json:"refreshedAt"`
 	Complete    bool      `json:"complete"`
 	Stations    []Row     `json:"stations"`
+}
+
+// Existing stream consumers see the original row shape until the optional
+// profile source is explicitly published after reader adoption.
+func (r Row) MarshalJSON() ([]byte, error) {
+	type plain Row
+	var profiles *Reading
+	if r.ResourceProfiles.Source != "" || r.ResourceProfiles.Value != nil {
+		profiles = &r.ResourceProfiles
+	}
+	return json.Marshal(struct {
+		plain
+		Profiles *Reading `json:"resourceProfiles,omitempty"`
+	}{plain(r), profiles})
 }
 
 func Unknown(detail string) Reading { return Reading{State: "unknown", Detail: detail} }
@@ -76,6 +91,7 @@ func emptyRow(name string) Row {
 		Activity:    Unknown("App thread status has no supplied station mapping or CLI adapter")}
 	row.SourceProcess = Unknown("no maintained Source/process adapter supplied; native activity is independently scoped to its exact provider/thread/turn")
 	row.WindowsResources = Unknown("no maintained Windows resource adapter bound")
+	row.ResourceProfiles = Unknown("no public Scheduler resource-profile source bound")
 	row.Reachability.Source = "SSH hostname-bound Linux observation"
 	row.ConfiguredSSH.Source = "configured Linux SSH probe"
 	row.ConfiguredSSH.Outcome = "pending"

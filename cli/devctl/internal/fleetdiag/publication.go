@@ -96,6 +96,10 @@ type FitSet struct {
 }
 
 type publication struct {
+	profileRows           map[string][]PublishedResourceProfile
+	profileRejected       int
+	profileFailure        string
+	profilePresent        bool
 	generated             time.Time
 	coverage              map[string]PublicationCoverage
 	workers               map[string]CurrentWorker
@@ -383,6 +387,7 @@ func parsePublication(data []byte, now time.Time) (*publication, error) {
 	if err != nil {
 		p.failures["availability"] = "availability source malformed"
 	}
+	p.indexResourceProfiles(data, now)
 	p.prepareIndex(now)
 	return p, nil
 }
@@ -729,6 +734,7 @@ func (p *publication) apply(row Row, now time.Time, staleAfter time.Duration) Ro
 }
 
 func (p *publication) applyWithNative(row Row, now time.Time, staleAfter time.Duration, nativeAllowed bool) Row {
+	row.ResourceProfiles = p.resourceProfileReading(row.Name, now, staleAfter, nativeAllowed)
 	rows := p.prepared
 	if !nativeAllowed {
 		rows = p.preparedWithoutNative
@@ -756,6 +762,7 @@ func publicationEmitterWithPolicy(emit func(View) error, p *publication, readErr
 				row.Assignments = Unknown("configured observation publication unavailable or invalid")
 				row.Activity = Unknown("configured observation publication unavailable or invalid")
 				row.Availability = Unknown("configured observation publication unavailable or invalid")
+				row.ResourceProfiles = Unknown("configured resource-profile publication unavailable or invalid")
 			} else {
 				allowed := nativeAllowed == nil || nativeAllowed(row.Name)
 				row = p.applyWithNative(row, v.RefreshedAt, staleAfter, allowed)
