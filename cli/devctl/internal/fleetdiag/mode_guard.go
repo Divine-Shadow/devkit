@@ -42,6 +42,7 @@ type modeGuard struct {
 	localIntent       map[string]Reading
 	intentUnavailable bool
 	intentCleanup     atomic.Bool
+	resourceCleanup   atomic.Bool
 }
 
 func newModeGuard(bindings map[string]fleetmode.Station, read statusReader, statePath string, excluded map[string]string) *modeGuard {
@@ -215,7 +216,7 @@ func (g *modeGuard) mask(view View) View {
 		if ready {
 			row = g.decorate(row, decision)
 		}
-		if g.intentCleanup.Load() || decision.observation.host.Outcome == "cleanup_failed" {
+		if g.intentCleanup.Load() || g.resourceCleanup.Load() || decision.observation.host.Outcome == "cleanup_failed" {
 			view.Complete = false
 		}
 		view.Stations[i] = row
@@ -224,7 +225,7 @@ func (g *modeGuard) mask(view View) View {
 }
 
 func (g *modeGuard) cleanupFailed() bool {
-	if g.intentCleanup.Load() {
+	if g.intentCleanup.Load() || g.resourceCleanup.Load() {
 		return true
 	}
 	for _, entry := range g.entries {

@@ -16,10 +16,12 @@ if (( $# )); then
   NIX=("$@")
 fi
 
-devctl="${DEVKIT_DEVCTL_PACKAGE:-}"
-if [[ -z "$devctl" ]]; then
-  devctl="$("${NIX[@]}" build --no-link --print-out-paths "$DEVKIT_ROOT#devctl")"
-fi
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+# Keep every reused output rooted until the last consuming command settles.
+# --no-link leaves a gap between Nix calls in which automatic GC can delete it.
+installable="${DEVKIT_DEVCTL_PACKAGE:-$DEVKIT_ROOT#devctl}"
+devctl="$("${NIX[@]}" build --out-link "$tmp_dir/devctl" --print-out-paths "$installable")"
 
 test -x "$devctl/kit/bin/devctl"
 test -f "$devctl/flake.nix"
@@ -29,9 +31,6 @@ test -f "$devctl/brokers/postgres-broker/main.go"
 test -f "$devctl/overlays/dev-all/flake.nix"
 test -f "$devctl/overlays/dev-all/runtime.nix"
 test ! -e "$devctl/overlays/dev-all/flake.lock"
-
-tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"' EXIT
 
 export HOME="$tmp_dir/home"
 export XDG_CACHE_HOME="$tmp_dir/cache"
@@ -59,9 +58,9 @@ shell_drv="$("${NIX[@]}" eval --offline --raw --output-lock-file /dev/null \
   "$overlay#devShells.$system.dev-all.drvPath")"
 test -n "$shell_drv"
 
-runtime_shell="$("${NIX[@]}" build --offline --no-link --print-out-paths \
+runtime_shell="$("${NIX[@]}" build --offline --out-link "$tmp_dir/runtime-shell" --print-out-paths \
   "$package_root#dev-all-runtime-shell")"
-broker="$("${NIX[@]}" build --offline --no-link --print-out-paths \
+broker="$("${NIX[@]}" build --offline --out-link "$tmp_dir/broker" --print-out-paths \
   "$package_root#postgres-broker")"
 runtime_launcher="$runtime_shell/bin/dev-all-runtime-shell"
 broker_binary="$broker/bin/postgres-broker"

@@ -222,3 +222,52 @@ source timestamps and freshness. Linux/guest reads require positively confirmed
 false restart inhibition and noncontradictory mode evidence. An intent-file
 helper cleanup failure makes the final report incomplete and stops the command,
 including watch mode, with a nonzero exit.
+## Optional Windows resource facts
+
+The maintained Windows agent adds a fixed read-only `agent resources` verb.
+Diagnostics calls it independently of `agent status`; a missing old-agent verb,
+denied CIM class or optional query timeout leaves resource facts unknown and
+preserves verified mode/inhibition/WSL facts. It never becomes a prerequisite for
+an otherwise admitted Linux/guest read. Owner exclusions also skip this verb.
+
+Physical available, current commit limit and committed bytes come from one
+`GetPerformanceInfo` sample; page counts are checked before conversion by its
+page size. Headroom is only the valid same-sample limit minus committed bytes.
+The automatic-managed policy, configured pagefile initial/max settings and
+runtime allocated/current/peak usage are separate facts. CIM sizes retain their
+reported MB units. Completed query records can survive a later optional query
+timeout. The reader reports current volume free, quota-adjusted caller available
+and caller total distinctly. Policy, configured maxima and volume free supply no
+claim of future pagefile growth or future commit capacity.
+
+An absent `vhdBacking` agent input yields an unknown VHD volume. A supplied input
+must contain its owner-qualified local `path`, `expectedAccountSid` and `sourceRef`;
+only the matching current account and an existing unchanged VHD file permit that
+configured-volume observation. No target WSL startup or registry discovery occurs
+in status/resources. Per-station enrollment and ordinary Windows receiving must
+qualify the input; another station's historical path is never a fleet default.
+Actual paging volumes are bound to the runtime pagefile names. Resource reads use
+only fixed native APIs and a bounded fixed local CIM script, never a command or
+credential selected by publication data. Native Windows qualification and normal
+pinned agent adoption remain required before new live resource coverage is claimed.
+
+Synchronous memory/volume APIs run only in a fixed same-image child with a
+two-second operation deadline; the resource observation has an eight-second
+budget. The fixed CIM child has a three-second deadline. Process exit and pipe
+EOF are checked independently, including after cancellation or an error exit;
+unconfirmed settlement is fatal to the collection, while a settled optional
+timeout remains resource-scoped unknown. No mode or WSL lifecycle runs in either
+child. The Windows SSH observation allows twelve seconds for bounded settlement.
+
+Before opening a backing file, the helper requires a fixed local drive and a
+local Volume GUID. It retains a metadata-only, non-reparse file handle, requires
+that handle's GUID to match, and selects the volume counter using that held
+handle's GUID. File identity and GUID are rechecked after the sample, including a new metadata open of the configured name while the original handle remains held. Mapped
+network drives, inaccessible pagefiles and unverified VHD inputs remain unknown.
+Each emitted frame ages every resource fact from its own original source time;
+a slow unrelated station cannot keep old capacity marked current.
+
+The API definitions are [PERFORMANCE_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-performance_information),
+[pagefile runtime usage](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pagefileusage),
+[configured pagefile settings](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pagefilesetting),
+and [volume space counters](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw).

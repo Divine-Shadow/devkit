@@ -145,6 +145,7 @@ func mainWithModeCollector(parent context.Context, args []string, stdout, stderr
 	for {
 		guard = newModeGuard(bindings, windowsStatusReader(time.Duration(cfg.TimeoutSeconds)*time.Second), modeStatePath, cfg.ProbeExclusions)
 		fetch := guard.collector(baseFetch)
+		fetch = withWindowsResources(fetch, bindings, windowsResourcesReader(time.Duration(cfg.TimeoutSeconds)*time.Second, time.Duration(cfg.StaleSeconds)*time.Second), guard)
 		var publicationInput *publicationSource
 		if cfg.PublicationPath != "" {
 			publicationInput = &publicationSource{staleAfter: time.Duration(cfg.StaleSeconds) * time.Second, read: func(ctx context.Context) (*publication, error) {
@@ -163,6 +164,19 @@ func mainWithModeCollector(parent context.Context, args []string, stdout, stderr
 		cycleSeconds := batches * (cfg.TimeoutSeconds + 2)
 		if len(bindings) > 0 {
 			cycleSeconds = batches*2*(cfg.TimeoutSeconds+2) + 4
+		}
+		// Resources run concurrently with mode/Linux but have their own minimum
+		// read window. Include managed SSH settlement for every queued batch.
+		for _, station := range stations {
+			_, mapped := bindings[station.Name]
+			_, excluded := cfg.ProbeExclusions[station.Name]
+			if mapped && !excluded {
+				resourceSeconds := batches*(int(windowsResourceTimeout(time.Duration(cfg.TimeoutSeconds)*time.Second)/time.Second)+2) + 2
+				if cycleSeconds < resourceSeconds {
+					cycleSeconds = resourceSeconds
+				}
+				break
+			}
 		}
 		// At most eight pinned routes, four at a time, plus bounded file helpers.
 		if cfg.CurrentWorkerBindingsPath != "" && cycleSeconds < 2*(cfg.TimeoutSeconds+2)+2*(int(nativeReaderTimeout(time.Duration(cfg.TimeoutSeconds)*time.Second)/time.Second)+2)+6 {

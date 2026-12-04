@@ -39,15 +39,16 @@ type Stage struct {
 }
 
 type StationResult struct {
-	Name             string  `json:"name"`
-	Hostname         string  `json:"hostname"`
-	Mode             string  `json:"mode"`
-	RestartInhibited bool    `json:"restartInhibited"`
-	WSLOff           bool    `json:"wslOff"`
-	ModeRecorded     bool    `json:"modeRecorded"`
-	ElapsedMillis    int64   `json:"elapsedMillis"`
-	Stages           []Stage `json:"stages"`
-	Error            string  `json:"error,omitempty"`
+	Name             string            `json:"name"`
+	Hostname         string            `json:"hostname"`
+	Mode             string            `json:"mode"`
+	RestartInhibited bool              `json:"restartInhibited"`
+	WSLOff           bool              `json:"wslOff"`
+	ModeRecorded     bool              `json:"modeRecorded"`
+	ElapsedMillis    int64             `json:"elapsedMillis"`
+	Stages           []Stage           `json:"stages"`
+	Error            string            `json:"error,omitempty"`
+	Resources        *WindowsResources `json:"resources,omitempty"`
 }
 
 type Result struct {
@@ -74,11 +75,20 @@ type State interface {
 // customer is waiting. Service inhibition prevents other launchers restarting
 // WSL without terminating unrelated PowerShell processes.
 type AgentConfig struct {
-	SchemaVersion    int      `json:"schemaVersion"`
-	Name             string   `json:"name"`
-	ExpectedHostname string   `json:"expectedHostname"`
-	StatePath        string   `json:"statePath"`
-	KeepAliveTasks   []string `json:"keepAliveTasks"`
+	SchemaVersion    int                `json:"schemaVersion"`
+	Name             string             `json:"name"`
+	ExpectedHostname string             `json:"expectedHostname"`
+	StatePath        string             `json:"statePath"`
+	KeepAliveTasks   []string           `json:"keepAliveTasks"`
+	VHDBacking       *VHDBackingBinding `json:"vhdBacking,omitempty"`
+}
+
+// Optional owner-qualified metadata for this account's actual VHD. No default
+// path is inferred from another station or by entering a target WSL instance.
+type VHDBackingBinding struct {
+	Path               string `json:"path"`
+	ExpectedAccountSID string `json:"expectedAccountSid"`
+	SourceRef          string `json:"sourceRef"`
 }
 
 type AgentOps interface {

@@ -10,12 +10,15 @@ import (
 
 // Main is shared by the operator's controller and fixed Windows agent.
 func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == resourceNativeFlag {
+		return resourceNativeMain(stdout)
+	}
 	agent := len(args) > 0 && args[0] == "agent"
 	if agent {
 		args = args[1:]
 	}
-	if len(args) == 0 || (args[0] != "vr" && args[0] != "status") {
-		fmt.Fprintln(stderr, "usage: fleet-mode [agent] vr|status --config FILE; no automatic compute restore")
+	if len(args) == 0 || (args[0] != "vr" && args[0] != "status" && !(agent && args[0] == "resources")) {
+		fmt.Fprintln(stderr, "usage: fleet-mode [agent] vr|status --config FILE; resources is Windows-agent-only; no automatic compute restore")
 		return 2
 	}
 	mode := args[0]
@@ -33,7 +36,11 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		result := RunAgent(ctx, mode, cfg)
-		if err := json.NewEncoder(stdout).Encode(result); err != nil {
+		var wire any = result
+		if mode == "resources" {
+			wire = resourceWireResult(result)
+		}
+		if err := json.NewEncoder(stdout).Encode(wire); err != nil {
 			return 1
 		}
 		return agentResultExit(mode, result)
@@ -51,7 +58,7 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func agentResultExit(mode string, result StationResult) int {
-	if mode == "status" {
+	if mode == "status" || mode == "resources" {
 		if result.Error != "" {
 			return 1
 		}

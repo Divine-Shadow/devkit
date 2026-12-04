@@ -22,7 +22,7 @@ type SSHTransport struct{ Executable string }
 var packageSSHExecutable string
 
 func SSHArguments(s Station, mode string) ([]string, error) {
-	if mode != "vr" && mode != "status" {
+	if mode != "vr" && mode != "status" && mode != "resources" {
 		return nil, errors.New("unsupported remote verb")
 	}
 	// The controller has already validated the four distinct stations. This

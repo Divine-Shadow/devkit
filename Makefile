@@ -33,7 +33,8 @@ run: build-cli
 # acquisition is supplied by the same immutable recipe as production Devctl.
 ci-cheap:
 	@python3 -B nix/test_devctl_ci_dependencies.py
-	@set -eu; supplier="$$($(NIX) build --no-link --print-out-paths .#devctl-ci-dependencies)"; \
+	@set -eu; roots="$$(mktemp -d)"; trap 'rm -rf "$$roots"' EXIT; \
+	  supplier="$$($(NIX) build --out-link "$$roots/dependencies" --print-out-paths .#devctl-ci-dependencies)"; \
 	  python3 nix/devctl-ci-dependencies.py "$$supplier" -- $(MAKE) ci-cheap-run
 
 ci-cheap-run: build-cli
@@ -55,14 +56,16 @@ ci-cheap-run: build-cli
 	@kit/scripts/nix-overlay-runtime-guard
 
 native-reset-custody-gate:
-	@set -eu; system="$$($(NIX) eval --impure --raw --expr builtins.currentSystem)"; \
-	  fixture="$$($(NIX) build --no-link --print-out-paths --output-lock-file /dev/null ".#checks.$$system.native-cli-fixed-owner-consequences")"; \
+	@set -eu; roots="$$(mktemp -d)"; trap 'rm -rf "$$roots"' EXIT; \
+	  system="$$($(NIX) eval --impure --raw --expr builtins.currentSystem)"; \
+	  fixture="$$($(NIX) build --out-link "$$roots/fixture" --print-out-paths --output-lock-file /dev/null ".#checks.$$system.native-cli-fixed-owner-consequences")"; \
 	  cat "$$fixture/native-cli-consequences.log"; \
 	  grep -F -- '--- PASS: TestDevAllResetReconstructsThreeSlotsThroughPackageSSHAuthority' "$$fixture/native-cli-consequences.log" >/dev/null
 
 devctl-overlay-runtime-authority:
 	@echo "== Immutable devctl overlay runtime authority =="
-	@set -eu; tools="$$($(NIX) build --no-link --print-out-paths .#devctl-test-tools)"; \
+	@set -eu; roots="$$(mktemp -d)"; trap 'rm -rf "$$roots"' EXIT; \
+	  tools="$$($(NIX) build --out-link "$$roots/tools" --print-out-paths .#devctl-test-tools)"; \
 	  PATH="$$tools/bin:$$PATH" python3 -B nix/test_devctl_overlay_runtime_authority.py; \
 	  PATH="$$tools/bin:$$PATH" kit/scripts/devctl-overlay-runtime-authority -- $(NIX)
 
