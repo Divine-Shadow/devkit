@@ -39,70 +39,72 @@ type ResourceLimits struct {
 }
 
 type Plan struct {
-	gitMetadataTrace       *gitMetadataBindTrace
-	GitBacklink            *GitBacklinkProjection     `json:"git_backlink,omitempty"`
-	Agent                  agent.Spec                 `json:"agent"`
-	GUITargetConfig        *GUITargetConfigProjection `json:"gui_target_config,omitempty"`
-	DevkitHostRoot         string                     `json:"devkit_host_root"`
-	RuntimeAuthorityRoot   string                     `json:"runtime_authority_root"`
-	DevkitSandboxRoot      string                     `json:"devkit_sandbox_root"`
-	HostRuntimeSupportRoot string                     `json:"host_runtime_support_root"`
-	HostWorkspaceRoot      string                     `json:"host_workspace_root,omitempty"`
-	SandboxWorkspaceRoot   string                     `json:"sandbox_workspace_root,omitempty"`
-	HostWorktreeRoot       string                     `json:"host_worktree_root"`
-	HostStateRoot          string                     `json:"host_state_root"`
-	SandboxWorktreeRoot    string                     `json:"sandbox_worktree_root"`
-	SandboxStateRoot       string                     `json:"sandbox_state_root"`
-	Flake                  string                     `json:"flake"`
-	FlakeInputOverrides    map[string]string          `json:"flake_input_overrides,omitempty"`
-	RuntimeLauncher        string                     `json:"runtime_launcher"`
-	BubblewrapBinary       string                     `json:"bubblewrap_binary"`
-	Launcher               string                     `json:"launcher"`
-	LauncherArgs           []string                   `json:"launcher_args"`
-	IsolationProfile       string                     `json:"isolation_profile,omitempty"`
-	MountPolicyIdentity    string                     `json:"mount_policy_identity"`
-	WindowsMountsVisible   bool                       `json:"windows_mounts_visible"`
-	Binds                  []Bind                     `json:"binds"`
-	Env                    map[string]string          `json:"env"`
-	Proxy                  ProxyConfig                `json:"proxy"`
-	DNS                    DNSConfig                  `json:"dns"`
-	BrokerEndpoint         string                     `json:"broker_endpoint"`
-	PostgresDockerSocket   string                     `json:"postgres_docker_socket"`
-	DirectDockerSocket     bool                       `json:"direct_docker_socket"`
-	ResourceLimits         ResourceLimits             `json:"resource_limits"`
-	Notes                  []string                   `json:"notes,omitempty"`
+	Local01Agent3ManagedAuthReloadCommandSHA256 string `json:"local01_agent3_managed_auth_reload_command_sha256,omitempty"`
+	gitMetadataTrace                            *gitMetadataBindTrace
+	GitBacklink                                 *GitBacklinkProjection     `json:"git_backlink,omitempty"`
+	Agent                                       agent.Spec                 `json:"agent"`
+	GUITargetConfig                             *GUITargetConfigProjection `json:"gui_target_config,omitempty"`
+	DevkitHostRoot                              string                     `json:"devkit_host_root"`
+	RuntimeAuthorityRoot                        string                     `json:"runtime_authority_root"`
+	DevkitSandboxRoot                           string                     `json:"devkit_sandbox_root"`
+	HostRuntimeSupportRoot                      string                     `json:"host_runtime_support_root"`
+	HostWorkspaceRoot                           string                     `json:"host_workspace_root,omitempty"`
+	SandboxWorkspaceRoot                        string                     `json:"sandbox_workspace_root,omitempty"`
+	HostWorktreeRoot                            string                     `json:"host_worktree_root"`
+	HostStateRoot                               string                     `json:"host_state_root"`
+	SandboxWorktreeRoot                         string                     `json:"sandbox_worktree_root"`
+	SandboxStateRoot                            string                     `json:"sandbox_state_root"`
+	Flake                                       string                     `json:"flake"`
+	FlakeInputOverrides                         map[string]string          `json:"flake_input_overrides,omitempty"`
+	RuntimeLauncher                             string                     `json:"runtime_launcher"`
+	BubblewrapBinary                            string                     `json:"bubblewrap_binary"`
+	Launcher                                    string                     `json:"launcher"`
+	LauncherArgs                                []string                   `json:"launcher_args"`
+	IsolationProfile                            string                     `json:"isolation_profile,omitempty"`
+	MountPolicyIdentity                         string                     `json:"mount_policy_identity"`
+	WindowsMountsVisible                        bool                       `json:"windows_mounts_visible"`
+	Binds                                       []Bind                     `json:"binds"`
+	Env                                         map[string]string          `json:"env"`
+	Proxy                                       ProxyConfig                `json:"proxy"`
+	DNS                                         DNSConfig                  `json:"dns"`
+	BrokerEndpoint                              string                     `json:"broker_endpoint"`
+	PostgresDockerSocket                        string                     `json:"postgres_docker_socket"`
+	DirectDockerSocket                          bool                       `json:"direct_docker_socket"`
+	ResourceLimits                              ResourceLimits             `json:"resource_limits"`
+	Notes                                       []string                   `json:"notes,omitempty"`
 }
 
 type BuildOptions struct {
-	ContainersDisabled    bool
-	Paths                 devkitpaths.Paths
-	HostRoot              string
-	Project               string
-	Index                 int
-	Repo                  string
-	GUITargetID           string
-	RequireGUIConfig      bool
-	Flake                 string
-	FlakeInputOverrides   map[string]string
-	BrokerBinary          string
-	RuntimeLauncher       string
-	BubblewrapBinary      string
-	Launcher              string
-	WorkspaceRoot         string
-	WorktreeRoot          string
-	StateRoot             string
-	WorktreeContainerRoot string
-	StateContainerRoot    string
-	AgentStatePrefix      string
-	BaseBranch            string
-	BranchPrefix          string
-	BrokerEndpoint        string
-	Proxy                 string
-	ProxySocket           string
-	IsolationProfile      string
-	EgressAllowlist       string
-	DNSResolvConf         string
-	DedicatedWorktree     bool
+	Local01Agent3ManagedAuthReloadCommandSHA256 string
+	ContainersDisabled                          bool
+	Paths                                       devkitpaths.Paths
+	HostRoot                                    string
+	Project                                     string
+	Index                                       int
+	Repo                                        string
+	GUITargetID                                 string
+	RequireGUIConfig                            bool
+	Flake                                       string
+	FlakeInputOverrides                         map[string]string
+	BrokerBinary                                string
+	RuntimeLauncher                             string
+	BubblewrapBinary                            string
+	Launcher                                    string
+	WorkspaceRoot                               string
+	WorktreeRoot                                string
+	StateRoot                                   string
+	WorktreeContainerRoot                       string
+	StateContainerRoot                          string
+	AgentStatePrefix                            string
+	BaseBranch                                  string
+	BranchPrefix                                string
+	BrokerEndpoint                              string
+	Proxy                                       string
+	ProxySocket                                 string
+	IsolationProfile                            string
+	EgressAllowlist                             string
+	DNSResolvConf                               string
+	DedicatedWorktree                           bool
 }
 
 const (
@@ -488,11 +490,22 @@ func Build(opts BuildOptions) (Plan, error) {
 		Notes: notes,
 	}
 	p.gitMetadataTrace = gitTrace
+	// This optional role derives its target from source after ordinary caller
+	// selection checks; it does not add a caller target/identity argument.
+	if opts.Local01Agent3ManagedAuthReloadCommandSHA256 != "" && p.Agent.ID.Project == "dev-all" && p.Agent.ID.Index == 3 && opts.GUITargetID == "" {
+		opts.GUITargetID = "dk4-local01-agent3-product"
+	}
 	projectionConfig, err := selectGUITargetConfig(opts, guiTargetGeometryForPlan(p))
 	if err != nil {
 		return Plan{}, err
 	}
 	p.GUITargetConfig = projectionConfig
+	if opts.Local01Agent3ManagedAuthReloadCommandSHA256 != "" && p.Agent.ID.Project == "dev-all" && p.Agent.ID.Index == 3 {
+		p.Local01Agent3ManagedAuthReloadCommandSHA256 = opts.Local01Agent3ManagedAuthReloadCommandSHA256
+		if err := validateManagedAuthPreparationSource(p); err != nil {
+			return Plan{}, err
+		}
+	}
 	if projectionConfig != nil {
 		p.Env[GUITargetIDEnvironment] = projectionConfig.TargetID
 		// The same fixed registry must remain readable by selected native

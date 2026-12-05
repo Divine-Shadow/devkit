@@ -1050,6 +1050,9 @@ func runTopExec(ctx *cmdregistry.Context, parsed topExecArgs, command []string) 
 	if err != nil {
 		return err
 	}
+	if err := launch.ValidateManagedAuthCommand(p, command); err != nil {
+		return err
+	}
 	if _, err := launch.GitBootstrapSSHCommand(p); err != nil {
 		return err
 	}
@@ -1296,6 +1299,7 @@ func lifecyclePlanOptions(ctx *cmdregistry.Context, cfg config.OverlayConfig, pa
 	hostRoot := resolveNativeHostRoot(ctx.Paths.Root, cfg)
 	flakeInputRoot := config.RuntimeFlakeInputOverrideRoot(ctx.Paths.Root, cfg.Native.HostRoot)
 	return nativeplan.BuildOptions{
+		Local01Agent3ManagedAuthReloadCommandSHA256: cfg.Native.Local01Agent3ManagedAuthReloadCommandSHA256,
 		Paths:                 ctx.Paths,
 		HostRoot:              hostRoot,
 		Project:               ctx.Project,
@@ -1326,6 +1330,7 @@ func lifecyclePlanOptions(ctx *cmdregistry.Context, cfg config.OverlayConfig, pa
 }
 
 func applyNativeConfigDefaults(ctx *cmdregistry.Context, cfg config.OverlayConfig, opts *nativeplan.BuildOptions) error {
+	opts.Local01Agent3ManagedAuthReloadCommandSHA256 = cfg.Native.Local01Agent3ManagedAuthReloadCommandSHA256
 	if err := validateInstalledPackageNativeGeometry(ctx, cfg); err != nil {
 		return err
 	}
@@ -2225,6 +2230,9 @@ func handleExec(ctx *cmdregistry.Context) (retErr error) {
 	}
 	if p.Launcher != "bubblewrap" {
 		return fmt.Errorf("native exec currently supports --launcher bubblewrap only")
+	}
+	if err := launch.ValidateManagedAuthCommand(p, parsed.command); err != nil {
+		return err
 	}
 	if _, err := launch.GitBootstrapSSHCommand(p); err != nil {
 		return err

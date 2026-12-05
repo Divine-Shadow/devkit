@@ -193,6 +193,10 @@ func prepare(p nativeplan.Plan) error {
 }
 
 func prepareWithLegacyState(p nativeplan.Plan, allowLegacyState bool) error {
+	return prepareNativeHome(p, allowLegacyState, !UsesManagedAuthPreparation(p))
+}
+
+func prepareNativeHome(p nativeplan.Plan, allowLegacyState, seedAuth bool) error {
 	if err := ValidateNativePersistentHome(p); err != nil {
 		return err
 	}
@@ -263,7 +267,7 @@ func prepareWithLegacyState(p nativeplan.Plan, allowLegacyState bool) error {
 	if err := capCodexTUILog(p.Agent.HostHome); err != nil {
 		return err
 	}
-	if err := SeedCodexAuth(p.Agent.HostHome, false); err != nil {
+	if err := seedNativePreparationAuth(p, seedAuth); err != nil {
 		return err
 	}
 	if err := SeedSSH(p.Agent.HostHome, false); err != nil {
@@ -1771,6 +1775,9 @@ func copyAWSDir(src, dst string, force bool) error {
 }
 
 func BuildBubblewrap(p nativeplan.Plan, command []string) (Command, error) {
+	if err := ValidateManagedAuthCommand(p, command); err != nil {
+		return Command{}, err
+	}
 	return buildBubblewrap(p, command, true)
 }
 
