@@ -644,7 +644,9 @@ func nativeSlotMutationRoots(
 		{name: "selected-worktree-parent", path: filepath.Dir(selectedPlan.Agent.HostWorktree)},
 		{name: "selected-state", path: selectedPlan.Agent.StateRoot},
 		{name: "shared-git-coordination", path: coordinationRoot},
-		{name: "shared-native-manifest", path: filepath.Dir(manifestPath)},
+	}
+	if manifestPath != "" {
+		roots = append(roots, nativeSlotMutationRoot{name: "shared-native-manifest", path: filepath.Dir(manifestPath)})
 	}
 	if proxySocket := strings.TrimSpace(selectedPlan.Proxy.UnixSocket); proxySocket != "" {
 		roots = append(roots, nativeSlotMutationRoot{
@@ -3575,12 +3577,9 @@ func handleNativeSlotReset(ctx *cmdregistry.Context) (retErr error) {
 	if declaredRepo == "" || parsed.repo != declaredRepo {
 		return fmt.Errorf("native reset repository %q must equal the source-declared repository %q", parsed.repo, declaredRepo)
 	}
-	count := cfg.Defaults.Agents
-	if count < 1 {
-		return fmt.Errorf("native reset requires a positive source-declared agent count")
-	}
-	if parsed.index > count {
-		return fmt.Errorf("native reset index %d is outside declared capacity 1..%d", parsed.index, count)
+	count, sparseManaged, err := nativeResetSelectionCapacity(cfg, parsed.index)
+	if err != nil {
+		return err
 	}
 	baseBranch := strings.TrimSpace(cfg.Defaults.BaseBranch)
 	if baseBranch == "" {
@@ -3605,6 +3604,9 @@ func handleNativeSlotReset(ctx *cmdregistry.Context) (retErr error) {
 	selectedPlan, err := nativeplan.BuildSelectedSlotReset(opts)
 	if err != nil {
 		return err
+	}
+	if sparseManaged && !launch.UsesManagedAuthPreparation(selectedPlan) {
+		return fmt.Errorf("sparse native reset requires the source-selected Local01 managed preparation")
 	}
 	// The caller must name the exact selected lane so a route/inventory
 	// mismatch fails before effects. It never feeds lifecycle planning: source
@@ -3634,11 +3636,23 @@ func handleNativeSlotReset(ctx *cmdregistry.Context) (retErr error) {
 			return json.NewEncoder(output.receipt).Encode(preflight)
 		}
 	}
-	expectedManifest, err := nativeplan.BuildManifest(opts, count)
-	if err != nil {
-		return err
+	// Sparse selected construction never creates or expands a prefix manifest.
+	// Its reset must retain that same boundary, not fabricate the numeric holes.
+	var expectedManifest nativeagent.Manifest
+	manifestPath := ""
+	if !sparseManaged {
+		expectedManifest, err = nativeplan.BuildManifest(opts, count)
+		if err != nil {
+			return err
+		}
+		manifestPath = nativeagent.ManifestPath(expectedManifest.HostStateRoot, ctx.Project)
 	}
-	manifestPath := nativeagent.ManifestPath(expectedManifest.HostStateRoot, ctx.Project)
+	validateManifest := func() (bool, error) {
+		if sparseManaged {
+			return false, nil
+		}
+		return validateSelectedNativeSlotManifest(manifestPath, expectedManifest, opts)
+	}
 	historyCustodyRoot, err := nativeWorkspaceHistoryCustodyRoot(workspaceRoot, ctx.Project)
 	if err != nil {
 		return err
@@ -3695,7 +3709,7 @@ func handleNativeSlotReset(ctx *cmdregistry.Context) (retErr error) {
 	if _, err := launch.GitBootstrapSSHCommand(selectedPlan); err != nil {
 		return err
 	}
-	manifestExisted, err := validateSelectedNativeSlotManifest(manifestPath, expectedManifest, opts)
+	manifestExisted, err := validateManifest()
 	if err != nil {
 		return err
 	}
@@ -3719,7 +3733,7 @@ func handleNativeSlotReset(ctx *cmdregistry.Context) (retErr error) {
 		return err
 	}
 	inspectIdle := func() error {
-		currentExisted, err := validateSelectedNativeSlotManifest(manifestPath, expectedManifest, opts)
+		currentExisted, err := validateManifest()
 		if err != nil {
 			return err
 		}
@@ -3786,12 +3800,14 @@ func handleNativeSlotReset(ctx *cmdregistry.Context) (retErr error) {
 		if _, err := validateNativeSlotWorkspaceRoot(parsed.workspaceRoot, selectedPlan); err != nil {
 			return cleanupFailedSlot(err)
 		}
-		activeManifest, err := nativeplan.BuildManifest(opts, count)
-		if err != nil {
-			return cleanupFailedSlot(err)
-		}
-		if !reflect.DeepEqual(activeManifest, expectedManifest) {
-			return cleanupFailedSlot(fmt.Errorf("started broker changed the source-derived shared native manifest geometry"))
+		if !sparseManaged {
+			activeManifest, err := nativeplan.BuildManifest(opts, count)
+			if err != nil {
+				return cleanupFailedSlot(err)
+			}
+			if !reflect.DeepEqual(activeManifest, expectedManifest) {
+				return cleanupFailedSlot(fmt.Errorf("started broker changed the source-derived shared native manifest geometry"))
+			}
 		}
 	}
 	bootstrapOpts := opts
@@ -3837,6 +3853,25 @@ func handleNativeSlotReset(ctx *cmdregistry.Context) (retErr error) {
 	selectedPlan = preparedPlan
 	if err := prepareWithManagedEgressProxy(selectedPlan, brokerCfg, ctx.DryRun, launch.Prepare); err != nil {
 		return cleanupFailedSlot(err)
+	}
+	if sparseManaged {
+		// Only the completed ordinary reset/reconstruction reaches this producer.
+		// It creates a NEW pending generation, never resumes the missing original
+		// claim or authorizes ordinary commands from occupied roots.
+		head := ""
+		if !ctx.DryRun {
+			head, err = verifyReconstructedManagedWorktree(selectedPlan, branchPrefix, baseBranch)
+			if err != nil {
+				return cleanupFailedSlot(err)
+			}
+			if err := recordReconstructedManagedPreparation(selectedPlan, worktreeOptions); err != nil {
+				return cleanupFailedSlot(err)
+			}
+		}
+		return finishNativeSlotResetOutput(output, nativeSlotResetStatus{
+			Command: "reset", Runtime: "native", Repo: declaredRepo, Index: parsed.index,
+			Status: "awaiting-managed-auth", Head: head,
+		}, parsed.format)
 	}
 	planArgs := planArgs{opts: opts, skipRepoChecks: lifecycleParsed.skipRepoChecks}
 	runtimeChecks, repoChecks, err := readinessChecksFor(ctx, planArgs)

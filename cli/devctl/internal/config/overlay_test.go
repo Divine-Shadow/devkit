@@ -68,6 +68,9 @@ func TestReadAllParsesBrokerAndReadiness(t *testing.T) {
 	yaml := "" +
 		"broker:\n" +
 		"  socket: /run/devkit/test-container-broker.sock\n" +
+		"  socket_namespace:\n" +
+		"    host_root: /run/devkit\n" +
+		"    sandbox_root: /workspaces/dev/station\n" +
 		"  upstream: unix:///var/run/docker.sock\n" +
 		"  allowed_images:\n" +
 		"    - postgres:latest\n" +
@@ -107,6 +110,9 @@ func TestReadAllParsesBrokerAndReadiness(t *testing.T) {
 	}
 	if cfg.Broker.Socket != "/run/devkit/test-container-broker.sock" {
 		t.Fatalf("broker socket = %q", cfg.Broker.Socket)
+	}
+	if cfg.Broker.SocketNamespace == nil || cfg.Broker.SocketNamespace.HostRoot != "/run/devkit" || cfg.Broker.SocketNamespace.SandboxRoot != "/workspaces/dev/station" {
+		t.Fatalf("broker socket namespace = %#v", cfg.Broker.SocketNamespace)
 	}
 	if cfg.Broker.AllowPulls == nil || !*cfg.Broker.AllowPulls {
 		t.Fatalf("allow pulls = %#v", cfg.Broker.AllowPulls)

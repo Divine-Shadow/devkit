@@ -105,3 +105,38 @@ selected prepare, explicit native exec and optional managed prepare without a
 new caller home parameter or prerequisite identity. Existing source hash, geometry,
 kind, fresh-history and native isolation guards remain; roles1/2 and ordinary
 unselected/direct-input plans retain their old homes and auth behavior.
+
+## Explicit sparse selected-slot reconstruction
+
+A failed constructor before `selected-preparation.json` has no managed generation
+that ordinary prepare can resume. The failed operation receipt's path-presence
+booleans are not inode custody or a preparation receipt. Occupied-root refusal is
+unchanged; missing auth or an absent app-server socket is not readiness evidence.
+
+The existing `native reset` may select the optional managed allocation explicitly
+listed in `defaults.selected_agents` outside `defaults.agents`. It never inflates
+the declared prefix or admits a numeric hole. This sparse extension additionally
+requires the normal immutable source-selected Local01 managed plan. Prefix reset
+behavior and other profiles retain their existing contract.
+
+That is a separate owning disposition, not an automatic retry or shell cleanup.
+It retains exact source/projection/workspace checks, selected process custody,
+no-follow Git/reset geometry, protected roots, and the ordinary pre-stop history
+preflight and post-stop cold capture before any reset mutation. Persistent Codex
+HOME/history are retained. The shared prefix manifest is neither created, expanded
+nor rewritten for a separately selected allocation; the shared broker is acquired
+only through its unchanged complete-policy guard.
+
+Only after the real selected reset, exact Git reconstruction and normal managed
+home preparation succeed under the existing lifecycle lock does this producer
+create a NEW `awaiting-managed-auth` generation with the existing exclusive,
+no-follow, inode-bound completion writer. It does not reconstruct the absent old
+claim. No auth bytes are read/seeded and no ordinary readiness command is run while
+pending. The existing protected apply and exact reload must still accept that new
+generation before ordinary commands become usable. A later ordinary prepare can
+report that same fully recorded pending generation through its existing verifier.
+
+This source interface is not permission to reset an installed allocation. The
+Environment constructor must expose and qualify the exact ordinary reset entry
+and actual source-selected roots; the original failure and cold-history custody
+retain their own outcomes. No reset or prepare replay is performed by source work.

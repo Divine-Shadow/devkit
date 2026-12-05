@@ -139,3 +139,27 @@ broker:
 		t.Fatalf("cli socket = %q, want %q", parsed.cfg.Socket, want)
 	}
 }
+
+func TestParseBrokerNamespaceOnlyFromOverlay(t *testing.T) {
+	root := t.TempDir()
+	overlay := filepath.Join(root, "overlays", "dev-all")
+	if err := os.MkdirAll(overlay, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("native:\n  host_root: /srv/station/roles/local01\nbroker:\n  socket: .devkit/native-broker/broker.sock\n  socket_namespace:\n    host_root: /srv/station/roles/local01\n    sandbox_root: /workspaces/dev/roles/local01\n")
+	if err := os.WriteFile(filepath.Join(overlay, "devkit.yaml"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &cmdregistry.Context{Project: "dev-all", Args: []string{"status"}, Paths: devkitpaths.Paths{Root: filepath.Join(root, "devkit"), OverlayPaths: []string{filepath.Join(root, "overlays")}}}
+	parsed, err := parse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.cfg.DevkitRoot != "/srv/station/roles/local01" || parsed.cfg.SocketNamespace == nil || parsed.cfg.SocketNamespace.HostRoot != "/srv/station/roles/local01" || parsed.cfg.SocketNamespace.SandboxRoot != "/workspaces/dev/roles/local01" || len(parsed.cfg.SocketBindAliases) != 1 || parsed.cfg.SocketBindAliases[0] != "/workspaces/dev/roles/local01/.devkit/native-broker/broker.sock" {
+		t.Fatalf("source policy lost: %#v", parsed.cfg)
+	}
+	ctx.Args = []string{"status", "--socket-namespace", "/foreign"}
+	if _, err := parse(ctx); err == nil {
+		t.Fatal("caller namespace selector accepted")
+	}
+}

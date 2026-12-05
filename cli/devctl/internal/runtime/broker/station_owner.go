@@ -47,6 +47,9 @@ type StationOwner struct {
 func SelectConfig(c Config) (Config, error) { return selectedStationOwner(c) }
 
 func selectedStationOwner(c Config) (Config, error) {
+	if err := validateSocketNamespace(c); err != nil {
+		return c, err
+	}
 	if packageOwnerManifest == "" {
 		return Normalize(c), nil
 	}
@@ -65,6 +68,9 @@ func selectedStationOwner(c Config) (Config, error) {
 }
 
 func bindStationOwner(c Config, owner StationOwner) (Config, error) {
+	if err := validateSocketNamespace(c); err != nil {
+		return c, err
+	}
 	if owner.SchemaVersion != "devkit-native-broker-owner/v1" || owner.Service != StationOwnerService {
 		return c, fmt.Errorf("station broker owner identity is unsupported")
 	}

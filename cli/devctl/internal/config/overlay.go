@@ -54,12 +54,20 @@ type Runtime struct {
 	Notes string `yaml:"notes"`
 }
 
+// BrokerSocketNamespace is an optional source-declared projection used only by
+// the shared broker's socket alias policy, not by native agent mounts.
+type BrokerSocketNamespace struct {
+	HostRoot    string `yaml:"host_root"`
+	SandboxRoot string `yaml:"sandbox_root"`
+}
+
 type Broker struct {
-	Socket        string   `yaml:"socket"`
-	Upstream      string   `yaml:"upstream"`
-	AllowedImages []string `yaml:"allowed_images"`
-	AllowPulls    *bool    `yaml:"allow_pulls"`
-	LogLevel      string   `yaml:"log_level"`
+	SocketNamespace *BrokerSocketNamespace `yaml:"socket_namespace"`
+	Socket          string                 `yaml:"socket"`
+	Upstream        string                 `yaml:"upstream"`
+	AllowedImages   []string               `yaml:"allowed_images"`
+	AllowPulls      *bool                  `yaml:"allow_pulls"`
+	LogLevel        string                 `yaml:"log_level"`
 }
 
 type RepoCheck struct {

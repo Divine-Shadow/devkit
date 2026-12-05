@@ -1276,6 +1276,9 @@ func lifecycleBrokerConfig(ctx *cmdregistry.Context, cfg config.OverlayConfig, p
 		StateRoot:     brokerStateRoot,
 		Binary:        firstNonEmpty(os.Getenv("DEVKIT_RUNTIME_BROKER_BINARY"), packageBrokerBinary),
 	}
+	if ns := cfg.Broker.SocketNamespace; ns != nil {
+		brokerCfg.SocketNamespace = &runtimebroker.SocketNamespace{HostRoot: ns.HostRoot, SandboxRoot: ns.SandboxRoot}
+	}
 	if cfg.Broker.AllowPulls != nil {
 		brokerCfg.AllowPulls = *cfg.Broker.AllowPulls
 	}
