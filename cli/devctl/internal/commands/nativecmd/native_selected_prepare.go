@@ -26,6 +26,17 @@ func handleSelectedDevAllPrepare(ctx *cmdregistry.Context, cfg config.OverlayCon
 		return err
 	}
 	defer claim.close()
+	if claim.resumed {
+		if err := claim.complete(p); err != nil {
+			return err
+		}
+		receipt, err := launch.ReadManagedAuthPreparation(p)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stdout, "agent%d: generation=%s state=%s\n", p.Agent.ID.Index, receipt.ManagedAuth.Generation, receipt.ManagedAuth.Phase)
+		return nil
+	}
 	if err := claim.runPhase(func() error { return prepareNativeGitBootstrapAndWorktrees(p, worktreeOpts, dryRun) }); err != nil {
 		return err
 	}

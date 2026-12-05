@@ -97,6 +97,9 @@ func NormalizeReadinessMode(value string) (string, bool) {
 }
 
 type Native struct {
+	// Optional only for the source-declared Local01 agent3 allocation. Other
+	// indices and ordinary direct-input profiles keep their existing lifecycle.
+	Local01Agent3ManagedAuthReloadCommandSHA256 string `yaml:"local01_agent3_managed_auth_reload_command_sha256"`
 	// HostRoot is the source-declared mutable workspace root. Installed
 	// runtimes must not derive mutable state from their immutable package path.
 	HostRoot              string `yaml:"host_root"`

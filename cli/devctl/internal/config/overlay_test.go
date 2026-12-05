@@ -307,3 +307,23 @@ func TestReadAllParsesIngress(t *testing.T) {
 		t.Fatalf("env=%v", cfg.Ingress.Env)
 	}
 }
+
+func TestReadAllRetainsOnlySourceLocal01ManagedAuthSetting(t *testing.T) {
+	root := t.TempDir()
+	role := filepath.Join(root, "dev-all")
+	if err := os.Mkdir(role, 0700); err != nil {
+		t.Fatal(err)
+	}
+	digest := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	data := "defaults:\n  agents: 2\n  selected_agents: [3]\nnative:\n  local01_agent3_managed_auth_reload_command_sha256: " + digest + "\n"
+	if err := os.WriteFile(filepath.Join(role, "devkit.yaml"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := ReadAll([]string{root}, "dev-all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Native.Local01Agent3ManagedAuthReloadCommandSHA256 != digest || cfg.Defaults.Agents != 2 || !reflect.DeepEqual(cfg.Defaults.SelectedAgents, []int{3}) {
+		t.Fatal("source managed setting changed sibling geometry")
+	}
+}

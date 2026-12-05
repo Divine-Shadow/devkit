@@ -1,6 +1,8 @@
 package nativecmd
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,25 +18,16 @@ import (
 
 const selectedPreparationReceiptName = "selected-preparation.json"
 
-type selectedPreparationRoot struct {
-	Path   string `json:"path"`
-	Device uint64 `json:"device"`
-	Inode  uint64 `json:"inode"`
-}
-
-type selectedPreparationReceipt struct {
-	Schema  string                    `json:"schema"`
-	Project string                    `json:"project"`
-	Repo    string                    `json:"repo"`
-	Index   int                       `json:"index"`
-	Roots   []selectedPreparationRoot `json:"roots"`
-}
+type selectedPreparationRoot = launch.SelectedPreparationRoot
+type selectedPreparationReceipt = launch.SelectedPreparationReceipt
 
 type freshSelectedClaim struct {
-	dryRun       bool
-	lock         *nativeSlotResetLock
-	directories  []*os.File
-	retainedHome *os.File
+	dryRun            bool
+	lock              *nativeSlotResetLock
+	directories       []*os.File
+	resumed           bool
+	managedGeneration string
+	retainedHome      *os.File
 }
 
 func freshPreparationPaths(p nativeplan.Plan, opts wtx.NativeOptions) ([]string, error) {
@@ -123,6 +116,16 @@ func claimFreshSelectedPreparation(p nativeplan.Plan, opts wtx.NativeOptions, dr
 	if dryRun {
 		return claim, nil
 	}
+	if launch.UsesManagedAuthPreparation(p) {
+		if _, err := os.Lstat(filepath.Join(p.Agent.StateRoot, selectedPreparationReceiptName)); err == nil {
+			return resumeManagedSelectedPreparation(p, opts)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if err := requireFreshPreparationAbsent(p.Agent.HostHome); err != nil {
+			return nil, err
+		}
+	}
 	// Refuse foreign ancestors before creating even coordination metadata.
 	for _, root := range roots {
 		if err := requireFreshPreparationAbsent(root); err != nil {
@@ -199,6 +202,13 @@ func (claim *freshSelectedClaim) close() {
 }
 
 func (claim *freshSelectedClaim) complete(p nativeplan.Plan) error {
+	if claim.resumed {
+		receipt, err := launch.ReadManagedAuthPreparation(p)
+		if err == nil && receipt.ManagedAuth.Generation != claim.managedGeneration {
+			return fmt.Errorf("managed preparation generation changed during retry")
+		}
+		return err
+	}
 	if claim.dryRun {
 		return nil
 	}
@@ -219,6 +229,9 @@ func (claim *freshSelectedClaim) complete(p nativeplan.Plan) error {
 		paths = append(paths, held.Name())
 	}
 	paths = append(paths, p.Agent.HostWorktree, p.Agent.HostHome, filepath.Join(claim.directories[2].Name(), p.Agent.ID.Repo+".git"))
+	if launch.UsesManagedAuthPreparation(p) {
+		paths = append(paths, filepath.Join(p.Agent.HostHome, ".codex"))
+	}
 	for _, path := range paths {
 		dir, err := openFreshPreparationDirectory(path, false)
 		if err != nil {
@@ -234,6 +247,13 @@ func (claim *freshSelectedClaim) complete(p nativeplan.Plan) error {
 			return fmt.Errorf("fresh selected completion lacks native identity")
 		}
 		receipt.Roots = append(receipt.Roots, selectedPreparationRoot{Path: path, Device: uint64(stat.Dev), Inode: stat.Ino})
+	}
+	if launch.UsesManagedAuthPreparation(p) {
+		var generation [16]byte
+		if _, err := rand.Read(generation[:]); err != nil {
+			return err
+		}
+		receipt.ManagedAuth = &launch.ManagedAuthPreparation{Generation: hex.EncodeToString(generation[:]), Phase: "awaiting-managed-auth", TargetID: p.GUITargetConfig.TargetID, ConfigSHA256: p.GUITargetConfig.SourceSHA256, ReloadCommandSHA256: p.Local01Agent3ManagedAuthReloadCommandSHA256}
 	}
 	data, err := json.Marshal(receipt)
 	if err != nil {
@@ -288,4 +308,40 @@ func (claim *freshSelectedClaim) runPhase(effect func() error) error {
 		return err
 	}
 	return claim.verifyNamespace()
+}
+
+// A retry can report or continue only the same fully recorded owned generation.
+// It never reconstructs a missing claim from occupied roots or auth contents.
+func resumeManagedSelectedPreparation(p nativeplan.Plan, opts wtx.NativeOptions) (*freshSelectedClaim, error) {
+	coordination, err := nativeSlotResetCoordinationRoot(opts.WorktreeRoot)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := acquireNativeSlotResetLock(coordination, p.Agent.ID.Project)
+	if err != nil {
+		return nil, err
+	}
+	claim := &freshSelectedClaim{lock: lock, resumed: true}
+	fail := func(err error) (*freshSelectedClaim, error) { claim.close(); return nil, err }
+	receipt, err := launch.ReadManagedAuthPreparation(p)
+	if err != nil {
+		return fail(err)
+	}
+	claim.managedGeneration = receipt.ManagedAuth.Generation
+	roots, err := freshPreparationPaths(p, opts)
+	if err != nil {
+		return fail(err)
+	}
+	for _, root := range roots {
+		dir, err := openFreshPreparationDirectory(root, false)
+		if err != nil {
+			return fail(err)
+		}
+		claim.directories = append(claim.directories, dir)
+	}
+	claim.retainedHome, err = openFreshPreparationDirectory(p.Agent.HostHome, false)
+	if err != nil {
+		return fail(err)
+	}
+	return claim, nil
 }
