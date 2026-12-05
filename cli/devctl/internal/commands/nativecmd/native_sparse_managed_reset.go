@@ -23,6 +23,11 @@ func nativeResetSelectionCapacity(cfg config.OverlayConfig, index int) (int, boo
 	if index > 0 && index <= count {
 		return count, false, nil
 	}
+	// No sparse declaration preserves the ordinary prefix contract, including
+	// its established refusal diagnostic for retained surplus slots.
+	if len(cfg.Defaults.SelectedAgents) == 0 && index > count {
+		return 0, false, fmt.Errorf("native reset index %d is outside declared capacity 1..%d", index, count)
+	}
 	seen := map[int]bool{}
 	selected := false
 	for _, declared := range cfg.Defaults.SelectedAgents {

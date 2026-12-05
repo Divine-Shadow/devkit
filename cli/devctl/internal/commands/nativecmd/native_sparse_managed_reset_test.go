@@ -42,6 +42,17 @@ func TestNativeResetSparseSelectionDoesNotExpandPrefix(t *testing.T) {
 	}
 }
 
+func TestNativeResetWithoutSparseSelectionPreservesCapacityRefusal(t *testing.T) {
+	cfg := config.OverlayConfig{Defaults: config.Defaults{Agents: 3}}
+	bound, sparse, err := nativeResetSelectionCapacity(cfg, 4)
+	if err == nil || err.Error() != "native reset index 4 is outside declared capacity 1..3" || bound != 0 || sparse {
+		t.Fatalf("retained surplus accepted or ordinary diagnostic changed: bound=%d sparse=%t err=%v", bound, sparse, err)
+	}
+	if cfg.Defaults.Agents != 3 || len(cfg.Defaults.SelectedAgents) != 0 {
+		t.Fatal("ordinary source selection changed")
+	}
+}
+
 // This exercises the completion producer after reconstruction, not a live reset
 // or proof of authority over a failed deployed allocation. The handler must first
 // complete its existing process/cold-custody/reset/Git/Prepare boundary.
