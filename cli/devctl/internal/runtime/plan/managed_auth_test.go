@@ -53,6 +53,7 @@ func TestManagedAuthBuildDerivesSourceTargetWithoutCallerIdentity(t *testing.T) 
 	}
 	record := guiConfigRecordForPlan(ordinary, "dk4-local01-agent3-product", "product-governance", "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-config.toml", strings.Repeat("a", 64))
 	record.Kind = "local-wsl-devkit-agent"
+	record.SandboxHome = local01SandboxHome
 	path := filepath.Join(t.TempDir(), "projections.json")
 	previous := guiCodexConfigProjectionManifestPath
 	guiCodexConfigProjectionManifestPath = path

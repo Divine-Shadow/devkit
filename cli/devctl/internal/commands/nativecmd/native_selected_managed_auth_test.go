@@ -17,7 +17,7 @@ func managedSelectedFixture(t *testing.T) (nativeplan.Plan, wtx.NativeOptions) {
 	root := t.TempDir()
 	trees := filepath.Join(root, "agent-worktrees")
 	state := filepath.Join(root, ".devkit", "native-agents")
-	p := nativeplan.Plan{HostStateRoot: state, HostWorktreeRoot: trees, Agent: nativeagent.Spec{ID: nativeagent.ID{Project: "dev-all", Repo: "ouroboros-ide", Index: 3}, HostWorktree: filepath.Join(trees, "agent3", "ouroboros-ide"), HostHome: filepath.Join(state, ".homes", "dev-all-agent3", "ouroboros-ide"), StateRoot: filepath.Join(state, "dev-all-agent3")}, Local01Agent3ManagedAuthReloadCommandSHA256: strings.Repeat("b", 64), GUITargetConfig: &nativeplan.GUITargetConfigProjection{TargetID: "dk4-local01-agent3-product", SourceSHA256: strings.Repeat("a", 64)}}
+	p := nativeplan.Plan{HostStateRoot: state, HostWorktreeRoot: trees, Agent: nativeagent.Spec{ID: nativeagent.ID{Project: "dev-all", Repo: "ouroboros-ide", Index: 3}, HostWorktree: filepath.Join(trees, "agent3", "ouroboros-ide"), HostHome: filepath.Join(state, ".homes", "dev-all-agent3", "ouroboros-ide"), SandboxHome: "/workspaces/dev/.devhome-local01-agent3", StateRoot: filepath.Join(state, "dev-all-agent3")}, Local01Agent3ManagedAuthReloadCommandSHA256: strings.Repeat("b", 64), GUITargetConfig: &nativeplan.GUITargetConfigProjection{TargetID: "dk4-local01-agent3-product", SourceSHA256: strings.Repeat("a", 64)}}
 	return p, wtx.NativeOptions{DevkitRoot: filepath.Join(root, "devkit"), Repo: "ouroboros-ide", Index: 3, Count: 3, WorktreeRoot: trees}
 }
 func TestManagedSelectedPreparationRetriesSamePendingGeneration(t *testing.T) {
