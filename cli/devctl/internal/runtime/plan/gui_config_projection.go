@@ -120,46 +120,10 @@ func loadUniqueGUITargetConfigProjectionForGeometry(geometry guiTargetGeometry) 
 }
 
 func loadUniqueGUITargetConfigProjectionForGeometryFrom(manifestPath, storeRoot string, geometry guiTargetGeometry) (GUITargetConfigProjection, error) {
-	data, err := os.ReadFile(manifestPath)
+	selected, err := findUniqueGUITargetConfigProjectionRecord(manifestPath, geometry)
 	if err != nil {
-		return GUITargetConfigProjection{}, fmt.Errorf("read GUI Codex config projection manifest %s: %w", manifestPath, err)
+		return GUITargetConfigProjection{}, err
 	}
-	var manifest guiCodexConfigProjectionManifest
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil {
-		return GUITargetConfigProjection{}, fmt.Errorf("decode GUI Codex config projection manifest %s: %w", manifestPath, err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		if err == nil {
-			err = fmt.Errorf("unexpected trailing JSON value")
-		}
-		return GUITargetConfigProjection{}, fmt.Errorf("decode GUI Codex config projection manifest %s: %w", manifestPath, err)
-	}
-	if manifest.SchemaVersion != guiCodexConfigProjectionSchema {
-		return GUITargetConfigProjection{}, fmt.Errorf("GUI Codex config projection manifest %s schemaVersion = %q, want %q", manifestPath, manifest.SchemaVersion, guiCodexConfigProjectionSchema)
-	}
-	seen := make(map[string]struct{}, len(manifest.Projections))
-	matches := make([]guiCodexConfigProjectionRecord, 0, 1)
-	for i, record := range manifest.Projections {
-		if strings.TrimSpace(record.TargetID) == "" || record.TargetID != strings.TrimSpace(record.TargetID) {
-			return GUITargetConfigProjection{}, fmt.Errorf("GUI Codex config projection record %d has an empty or non-canonical targetId", i)
-		}
-		if _, ok := seen[record.TargetID]; ok {
-			return GUITargetConfigProjection{}, fmt.Errorf("GUI Codex config projection manifest has duplicate targetId %q", record.TargetID)
-		}
-		seen[record.TargetID] = struct{}{}
-		if record.Project == geometry.Project && record.Repo == geometry.Repo &&
-			record.AgentIndex == geometry.AgentIndex && record.WorkspaceRoot == geometry.WorkspaceRoot &&
-			record.HostWorktree == geometry.HostWorktree && record.HostHome == geometry.HostHome {
-			matches = append(matches, record)
-		}
-	}
-	if len(matches) != 1 {
-		return GUITargetConfigProjection{}, fmt.Errorf("GUI Codex config projection geometry matched %d targets, want exactly 1", len(matches))
-	}
-	selected := matches[0]
 	if err := validateGUITargetConfigProjectionRecord(selected, geometry, storeRoot); err != nil {
 		return GUITargetConfigProjection{}, err
 	}
@@ -170,6 +134,51 @@ func loadUniqueGUITargetConfigProjectionForGeometryFrom(manifestPath, storeRoot 
 		RetainedHistoryManifest: selected.RetainedHistoryManifest, RetainedHistoryManifestSHA256: selected.RetainedHistoryManifestSHA256,
 		RetainedHistoryBundleSHA256: selected.RetainedHistoryBundleSHA256, RetainedHistoryThreadID: selected.RetainedHistoryThreadID,
 	}, nil
+}
+
+// Source selection is shared with exact Local01 geometry resolution. It
+// selects by existing host geometry; callers still validate the complete record.
+func findUniqueGUITargetConfigProjectionRecord(manifestPath string, geometry guiTargetGeometry) (guiCodexConfigProjectionRecord, error) {
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return guiCodexConfigProjectionRecord{}, fmt.Errorf("read GUI Codex config projection manifest %s: %w", manifestPath, err)
+	}
+	var manifest guiCodexConfigProjectionManifest
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&manifest); err != nil {
+		return guiCodexConfigProjectionRecord{}, fmt.Errorf("decode GUI Codex config projection manifest %s: %w", manifestPath, err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = fmt.Errorf("unexpected trailing JSON value")
+		}
+		return guiCodexConfigProjectionRecord{}, fmt.Errorf("decode GUI Codex config projection manifest %s: %w", manifestPath, err)
+	}
+	if manifest.SchemaVersion != guiCodexConfigProjectionSchema {
+		return guiCodexConfigProjectionRecord{}, fmt.Errorf("GUI Codex config projection manifest %s schemaVersion = %q, want %q", manifestPath, manifest.SchemaVersion, guiCodexConfigProjectionSchema)
+	}
+	seen := make(map[string]struct{}, len(manifest.Projections))
+	matches := make([]guiCodexConfigProjectionRecord, 0, 1)
+	for i, record := range manifest.Projections {
+		if strings.TrimSpace(record.TargetID) == "" || record.TargetID != strings.TrimSpace(record.TargetID) {
+			return guiCodexConfigProjectionRecord{}, fmt.Errorf("GUI Codex config projection record %d has an empty or non-canonical targetId", i)
+		}
+		if _, ok := seen[record.TargetID]; ok {
+			return guiCodexConfigProjectionRecord{}, fmt.Errorf("GUI Codex config projection manifest has duplicate targetId %q", record.TargetID)
+		}
+		seen[record.TargetID] = struct{}{}
+		if record.Project == geometry.Project && record.Repo == geometry.Repo &&
+			record.AgentIndex == geometry.AgentIndex && record.WorkspaceRoot == geometry.WorkspaceRoot &&
+			record.HostWorktree == geometry.HostWorktree && record.HostHome == geometry.HostHome {
+			matches = append(matches, record)
+		}
+	}
+	if len(matches) != 1 {
+		return guiCodexConfigProjectionRecord{}, fmt.Errorf("GUI Codex config projection geometry matched %d targets, want exactly 1", len(matches))
+	}
+	return matches[0], nil
 }
 
 func loadGUITargetConfigProjectionFrom(manifestPath, storeRoot, targetID string, geometry guiTargetGeometry) (GUITargetConfigProjection, error) {
@@ -244,6 +253,9 @@ func loadGUITargetConfigProjectionFrom(manifestPath, storeRoot, targetID string,
 }
 
 func validateGUITargetConfigProjectionRecord(record guiCodexConfigProjectionRecord, geometry guiTargetGeometry, storeRoot string) error {
+	if record.TargetID == local01ManagedAuthTargetID && record.SandboxHome != local01SandboxHome {
+		return fmt.Errorf("Local01 source projection requires its distinct sandboxHome")
+	}
 	if record.SandboxHome != "" && record.SandboxHome != geometry.SandboxHome {
 		return fmt.Errorf("GUI Codex config projection targetId %q sandboxHome geometry mismatch", record.TargetID)
 	}

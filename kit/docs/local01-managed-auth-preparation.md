@@ -89,3 +89,19 @@ normal CI. Devkit retains both serial `ci-cheap` and separate
 including the systemd credential/loopback SSH VM and Windows cross-builds. Actual
 matching source-derived packages, profile effects and same-generation
 prepare/apply/reload/ordinary consumer receiving remain Environment's outcome.
+
+## Distinct Local01 sandbox home
+
+Only the exact source-selected Local01 agent3 role uses
+`/workspaces/dev/.devhome-local01-agent3` for `HOME`, with `.codex`, `config.toml`
+and `a3-app.sock` beneath it. Its existing host worktree/private home/state do not
+move. Retained `shadow-throne-local-3` still uses `.devhome-agent3`; no old target
+or key is relabeled.
+
+The planner reuses the existing immutable GUI projection's exact target/unique
+host-geometry selection before constructing environment and bind mounts. The
+selected exact role is checked again after full record validation. This supplies ordinary
+selected prepare, explicit native exec and optional managed prepare without a
+new caller home parameter or prerequisite identity. Existing source hash, geometry,
+kind, fresh-history and native isolation guards remain; roles1/2 and ordinary
+unselected/direct-input plans retain their old homes and auth behavior.

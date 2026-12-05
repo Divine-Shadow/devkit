@@ -200,6 +200,7 @@ func resolvePlanGeometry(opts BuildOptions) (project, repo string, index int, pa
 			paths.SandboxHome = agent.PersistentDevAllHome(paths.SandboxWorktree, index)
 		}
 	}
+	paths.SandboxHome, err = resolveLocal01SandboxHome(opts, project, repo, index, paths, workspaceRoot)
 	return
 }
 
@@ -492,7 +493,7 @@ func Build(opts BuildOptions) (Plan, error) {
 	p.gitMetadataTrace = gitTrace
 	// This optional role derives its target from source after ordinary caller
 	// selection checks; it does not add a caller target/identity argument.
-	if opts.Local01Agent3ManagedAuthReloadCommandSHA256 != "" && p.Agent.ID.Project == "dev-all" && p.Agent.ID.Index == 3 && opts.GUITargetID == "" {
+	if opts.Local01Agent3ManagedAuthReloadCommandSHA256 != "" && p.Agent.ID.Project == "dev-all" && p.Agent.ID.Index == 3 && opts.GUITargetID == "" && !opts.RequireGUIConfig {
 		opts.GUITargetID = "dk4-local01-agent3-product"
 	}
 	projectionConfig, err := selectGUITargetConfig(opts, guiTargetGeometryForPlan(p))
@@ -500,6 +501,9 @@ func Build(opts BuildOptions) (Plan, error) {
 		return Plan{}, err
 	}
 	p.GUITargetConfig = projectionConfig
+	if paths.SandboxHome == local01SandboxHome && (projectionConfig == nil || projectionConfig.TargetID != local01ManagedAuthTargetID || projectionConfig.Kind != "local-wsl-devkit-agent" || projectionConfig.RetainedHistoryManifest != "") {
+		return Plan{}, fmt.Errorf("Local01 sandbox geometry requires its exact fresh immutable source projection")
+	}
 	if opts.Local01Agent3ManagedAuthReloadCommandSHA256 != "" && p.Agent.ID.Project == "dev-all" && p.Agent.ID.Index == 3 {
 		p.Local01Agent3ManagedAuthReloadCommandSHA256 = opts.Local01Agent3ManagedAuthReloadCommandSHA256
 		if err := validateManagedAuthPreparationSource(p); err != nil {
