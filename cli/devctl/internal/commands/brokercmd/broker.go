@@ -83,6 +83,9 @@ func parse(ctx *cmdregistry.Context) (args, error) {
 		LogLevel:      strings.TrimSpace(overlayCfg.Broker.LogLevel),
 		Binary:        strings.TrimSpace(os.Getenv("DEVKIT_RUNTIME_BROKER_BINARY")),
 	}
+	if ns := overlayCfg.Broker.SocketNamespace; ns != nil {
+		cfg.SocketNamespace = &runtimebroker.SocketNamespace{HostRoot: ns.HostRoot, SandboxRoot: ns.SandboxRoot}
+	}
 	if overlayCfg.Broker.AllowPulls != nil {
 		cfg.AllowPulls = *overlayCfg.Broker.AllowPulls
 	}

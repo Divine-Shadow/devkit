@@ -33,11 +33,21 @@ type Config struct {
 	Upstream          string
 	AllowedImages     []string
 	SocketBindAliases []string
-	AllowPulls        bool
-	LogLevel          string
-	Binary            string
-	StartTimeout      time.Duration
-	Owner             *StationOwner
+	// SocketNamespace selects only the broker socket alias projection,
+	// independently of per-agent geometry. It has no CLI/env selector.
+	SocketNamespace *SocketNamespace
+	AllowPulls      bool
+	LogLevel        string
+	Binary          string
+	StartTimeout    time.Duration
+	Owner           *StationOwner
+}
+
+// SocketNamespace describes the host and sandbox roots of a source-selected
+// shared broker socket namespace. It grants no filesystem or service authority.
+type SocketNamespace struct {
+	HostRoot    string
+	SandboxRoot string
 }
 
 type State struct {
@@ -117,10 +127,50 @@ func Normalize(c Config) Config {
 
 func normalizeSocketBindAliases(c Config) []string {
 	aliases := append([]string{}, c.SocketBindAliases...)
-	if alias := sandboxSocketAlias(c.DevkitRoot, c.Socket); alias != "" {
+	if c.SocketNamespace != nil {
+		// Selection validates this geometry before any broker lifecycle effect.
+		// Invalid explicit geometry must never fall back to the legacy alias.
+		if alias, err := socketNamespaceAlias(c); err == nil {
+			aliases = append(aliases, alias)
+		}
+	} else if alias := sandboxSocketAlias(c.DevkitRoot, c.Socket); alias != "" {
 		aliases = append(aliases, alias)
 	}
 	return uniqueCleanPaths(aliases)
+}
+
+// socketNamespaceAlias validates the explicit source projection, not the live
+// service or filesystem. Ownership and the complete policy still have to match
+// the selected station owner and/or retained broker state.
+func socketNamespaceAlias(c Config) (string, error) {
+	ns, socket := c.SocketNamespace, c.Socket
+	if strings.ContainsAny(ns.HostRoot+ns.SandboxRoot+socket, ",\r\n\x00") {
+		return "", fmt.Errorf("broker socket namespace paths cannot contain alias-list separators or control delimiters")
+	}
+	for _, root := range []string{ns.HostRoot, ns.SandboxRoot} {
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root || strings.TrimSpace(root) != root {
+			return "", fmt.Errorf("broker socket_namespace roots must be canonical absolute paths")
+		}
+	}
+	if ns.SandboxRoot != "/workspaces/dev" && !strings.HasPrefix(ns.SandboxRoot, "/workspaces/dev/") {
+		return "", fmt.Errorf("broker socket_namespace sandbox_root must be within /workspaces/dev")
+	}
+	if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || strings.TrimSpace(socket) != socket {
+		return "", fmt.Errorf("broker socket must be a canonical absolute path for socket_namespace")
+	}
+	rel, err := filepath.Rel(ns.HostRoot, socket)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("broker socket must be strictly beneath socket_namespace host_root")
+	}
+	return filepath.ToSlash(filepath.Join(ns.SandboxRoot, rel)), nil
+}
+
+func validateSocketNamespace(c Config) error {
+	if c.SocketNamespace == nil {
+		return nil
+	}
+	_, err := socketNamespaceAlias(Normalize(c))
+	return err
 }
 
 func sandboxSocketAlias(devkitRoot, socket string) string {
