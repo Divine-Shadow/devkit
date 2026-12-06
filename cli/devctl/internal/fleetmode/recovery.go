@@ -129,7 +129,10 @@ func parseNormalizedTaskXML(raw []byte) (bool, error) {
 		Settings struct {
 			// A slice distinguishes omission from a present empty value and
 			// prevents repeated settings from hiding an invalid value.
-			Enabled []string `xml:"Enabled"`
+			Enabled []struct {
+				Value    string     `xml:",chardata"`
+				Children []struct{} `xml:",any"`
+			} `xml:"Enabled"`
 		} `xml:"Settings"`
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(raw))
@@ -183,7 +186,10 @@ func parseNormalizedTaskXML(raw []byte) (bool, error) {
 	if len(task.Settings.Enabled) != 1 {
 		return false, errors.New("task XML repeats the Enabled setting")
 	}
-	switch strings.TrimSpace(task.Settings.Enabled[0]) {
+	if len(task.Settings.Enabled[0].Children) != 0 {
+		return false, errors.New("task XML Enabled setting must contain text only")
+	}
+	switch strings.TrimSpace(task.Settings.Enabled[0].Value) {
 	case "true":
 		return true, nil
 	case "false":
