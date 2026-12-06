@@ -124,24 +124,71 @@ func parseTaskEnabled(raw []byte) (bool, error) {
 }
 
 func parseNormalizedTaskXML(raw []byte) (bool, error) {
-	if end := bytes.Index(raw, []byte("?>")); bytes.HasPrefix(raw, []byte("<?xml")) && end >= 0 {
-		raw = raw[end+2:]
-	}
 	var task struct {
 		XMLName  xml.Name `xml:"Task"`
 		Settings struct {
-			Enabled string `xml:"Enabled"`
+			// A slice distinguishes omission from a present empty value and
+			// prevents repeated settings from hiding an invalid value.
+			Enabled []string `xml:"Enabled"`
 		} `xml:"Settings"`
 	}
-	if err := xml.Unmarshal(raw, &task); err != nil {
-		return false, err
+	decoder := xml.NewDecoder(bytes.NewReader(raw))
+	decoder.CharsetReader = func(charset string, input io.Reader) (io.Reader, error) {
+		// parseTaskEnabled already normalized the UTF-16 transport bytes.
+		if strings.EqualFold(charset, "utf-16") {
+			return input, nil
+		}
+		return nil, errors.New("unsupported task XML encoding")
 	}
-	switch strings.TrimSpace(task.Settings.Enabled) {
+	seenTask := false
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return false, err
+		}
+		switch token := token.(type) {
+		case xml.StartElement:
+			if seenTask {
+				return false, errors.New("task XML contains multiple document elements")
+			}
+			if err := decoder.DecodeElement(&task, &token); err != nil {
+				return false, err
+			}
+			seenTask = true
+		case xml.CharData:
+			if strings.TrimSpace(string(token)) != "" {
+				return false, errors.New("task XML contains text outside its document element")
+			}
+		case xml.ProcInst:
+			if seenTask && strings.EqualFold(token.Target, "xml") {
+				return false, errors.New("task XML contains a trailing declaration")
+			}
+		case xml.Directive:
+			if seenTask {
+				return false, errors.New("task XML contains a trailing directive")
+			}
+		}
+	}
+	if !seenTask {
+		return false, errors.New("task XML has no Task document element")
+	}
+	if len(task.Settings.Enabled) == 0 {
+		// Task Scheduler's Enabled (settingsType) element defaults to true:
+		// https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-enabled-settingstype-element
+		return true, nil
+	}
+	if len(task.Settings.Enabled) != 1 {
+		return false, errors.New("task XML repeats the Enabled setting")
+	}
+	switch strings.TrimSpace(task.Settings.Enabled[0]) {
 	case "true":
 		return true, nil
 	case "false":
 		return false, nil
 	default:
-		return false, errors.New("task XML has no explicit Enabled setting")
+		return false, errors.New("task XML has an invalid Enabled setting")
 	}
 }
