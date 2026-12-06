@@ -124,6 +124,9 @@ func parseTaskEnabled(raw []byte) (bool, error) {
 }
 
 func parseNormalizedTaskXML(raw []byte) (bool, error) {
+	// Normalize a UTF-8 BOM only after transport encoding was selected, so a
+	// mixed UTF-8/UTF-16 prefix cannot be reinterpreted as valid UTF-16 input.
+	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
 	var task struct {
 		XMLName  xml.Name `xml:"Task"`
 		Settings struct {

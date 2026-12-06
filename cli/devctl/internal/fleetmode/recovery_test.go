@@ -116,6 +116,7 @@ func TestTaskEnabledTransportEncodings(t *testing.T) {
 		xml := `<?xml version="1.0" encoding="UTF-16"?><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Settings><Enabled>` + value + `</Enabled></Settings></Task>`
 		for name, raw := range map[string][]byte{
 			"utf8":           []byte(xml),
+			"utf8-bom":       append([]byte{0xef, 0xbb, 0xbf}, []byte(`<Task><Settings><Enabled>`+value+`</Enabled></Settings></Task>`)...),
 			"utf16le-bom":    recoveryUTF16(xml, binary.LittleEndian, true),
 			"utf16le-no-bom": recoveryUTF16(xml, binary.LittleEndian, false),
 			"utf16be-bom":    recoveryUTF16(xml, binary.BigEndian, true),
@@ -138,12 +139,13 @@ func TestTaskEnabledRefusesUnknownAndTruncated(t *testing.T) {
 	valid := `<?xml version="1.0" encoding="UTF-16"?><Task><Settings><Enabled>false</Enabled></Settings></Task>`
 	truncated := recoveryUTF16(valid, binary.LittleEndian, true)
 	for name, raw := range map[string][]byte{
-		"unknown-value":   []byte(`<Task><Settings><Enabled>maybe</Enabled></Settings></Task>`),
-		"empty-value":     []byte(`<Task><Settings><Enabled/></Settings></Task>`),
-		"wrong-root":      []byte(`<Other><Settings><Enabled>false</Enabled></Settings></Other>`),
-		"truncated-xml":   []byte(`<Task><Settings><Enabled>false</Enabled>`),
-		"truncated-utf16": truncated[:len(truncated)-1],
-		"oversize":        bytes.Repeat([]byte(" "), (1<<20)+1),
+		"unknown-value":        []byte(`<Task><Settings><Enabled>maybe</Enabled></Settings></Task>`),
+		"empty-value":          []byte(`<Task><Settings><Enabled/></Settings></Task>`),
+		"wrong-root":           []byte(`<Other><Settings><Enabled>false</Enabled></Settings></Other>`),
+		"truncated-xml":        []byte(`<Task><Settings><Enabled>false</Enabled>`),
+		"mixed-transport-boms": append([]byte{0xef, 0xbb, 0xbf}, recoveryUTF16(valid, binary.LittleEndian, true)...),
+		"truncated-utf16":      truncated[:len(truncated)-1],
+		"oversize":             bytes.Repeat([]byte(" "), (1<<20)+1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseTaskEnabled(raw); err == nil {
@@ -161,6 +163,7 @@ func TestTaskEnabledOmissionDefaultsTrueAcrossEncodings(t *testing.T) {
 	} {
 		for name, raw := range map[string][]byte{
 			"utf8":           []byte(`<?xml version="1.0" encoding="UTF-8"?>` + document),
+			"utf8-bom":       append([]byte{0xef, 0xbb, 0xbf}, []byte(`<?xml version="1.0" encoding="UTF-8"?>`+document)...),
 			"utf16le-bom":    recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.LittleEndian, true),
 			"utf16le-no-bom": recoveryUTF16(document, binary.LittleEndian, false),
 			"utf16be-bom":    recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.BigEndian, true),
@@ -195,9 +198,10 @@ func TestTaskEnabledDefaultDoesNotAcceptEmptyInvalidOrMalformed(t *testing.T) {
 		"trailing-declaration": `<Task/><?xml version="1.0"?>`,
 	} {
 		for encoding, raw := range map[string][]byte{
-			"utf8":    []byte(document),
-			"utf16le": recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.LittleEndian, true),
-			"utf16be": recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.BigEndian, true),
+			"utf8":     []byte(document),
+			"utf8-bom": append([]byte{0xef, 0xbb, 0xbf}, []byte(document)...),
+			"utf16le":  recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.LittleEndian, true),
+			"utf16be":  recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.BigEndian, true),
 		} {
 			t.Run(name+"/"+encoding, func(t *testing.T) {
 				if enabled, err := parseTaskEnabled(raw); err == nil {
