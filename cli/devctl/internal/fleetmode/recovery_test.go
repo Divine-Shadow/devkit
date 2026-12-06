@@ -116,6 +116,7 @@ func TestTaskEnabledTransportEncodings(t *testing.T) {
 		xml := `<?xml version="1.0" encoding="UTF-16"?><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Settings><Enabled>` + value + `</Enabled></Settings></Task>`
 		for name, raw := range map[string][]byte{
 			"utf8":           []byte(xml),
+			"utf8-bom":       append([]byte{0xef, 0xbb, 0xbf}, []byte(`<Task><Settings><Enabled>`+value+`</Enabled></Settings></Task>`)...),
 			"utf16le-bom":    recoveryUTF16(xml, binary.LittleEndian, true),
 			"utf16le-no-bom": recoveryUTF16(xml, binary.LittleEndian, false),
 			"utf16be-bom":    recoveryUTF16(xml, binary.BigEndian, true),
@@ -138,17 +139,103 @@ func TestTaskEnabledRefusesUnknownAndTruncated(t *testing.T) {
 	valid := `<?xml version="1.0" encoding="UTF-16"?><Task><Settings><Enabled>false</Enabled></Settings></Task>`
 	truncated := recoveryUTF16(valid, binary.LittleEndian, true)
 	for name, raw := range map[string][]byte{
-		"unknown-value":   []byte(`<Task><Settings><Enabled>maybe</Enabled></Settings></Task>`),
-		"missing-value":   []byte(`<Task><Settings/></Task>`),
-		"wrong-root":      []byte(`<Other><Settings><Enabled>false</Enabled></Settings></Other>`),
-		"truncated-xml":   []byte(`<Task><Settings><Enabled>false</Enabled>`),
-		"truncated-utf16": truncated[:len(truncated)-1],
-		"oversize":        bytes.Repeat([]byte(" "), (1<<20)+1),
+		"unknown-value":        []byte(`<Task><Settings><Enabled>maybe</Enabled></Settings></Task>`),
+		"empty-value":          []byte(`<Task><Settings><Enabled/></Settings></Task>`),
+		"wrong-root":           []byte(`<Other><Settings><Enabled>false</Enabled></Settings></Other>`),
+		"truncated-xml":        []byte(`<Task><Settings><Enabled>false</Enabled>`),
+		"mixed-transport-boms": append([]byte{0xef, 0xbb, 0xbf}, recoveryUTF16(valid, binary.LittleEndian, true)...),
+		"truncated-utf16":      truncated[:len(truncated)-1],
+		"oversize":             bytes.Repeat([]byte(" "), (1<<20)+1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseTaskEnabled(raw); err == nil {
 				t.Fatal("invalid task XML accepted")
 			}
 		})
+	}
+}
+
+func TestTaskEnabledOmissionDefaultsTrueAcrossEncodings(t *testing.T) {
+	for _, document := range []string{
+		`<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Settings><Hidden>true</Hidden></Settings></Task>`,
+		`<Task><Settings/></Task>`,
+		`<Task/>`,
+	} {
+		for name, raw := range map[string][]byte{
+			"utf8":           []byte(`<?xml version="1.0" encoding="UTF-8"?>` + document),
+			"utf8-bom":       append([]byte{0xef, 0xbb, 0xbf}, []byte(`<?xml version="1.0" encoding="UTF-8"?>`+document)...),
+			"utf16le-bom":    recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.LittleEndian, true),
+			"utf16le-no-bom": recoveryUTF16(document, binary.LittleEndian, false),
+			"utf16be-bom":    recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.BigEndian, true),
+			"utf16be-no-bom": recoveryUTF16(document, binary.BigEndian, false),
+		} {
+			t.Run(name+"/"+document, func(t *testing.T) {
+				enabled, err := parseTaskEnabled(raw)
+				if err != nil || !enabled {
+					t.Fatalf("omitted Enabled did not use the Windows default: enabled=%v err=%v", enabled, err)
+				}
+			})
+		}
+	}
+}
+
+func TestTaskEnabledDefaultDoesNotAcceptEmptyInvalidOrMalformed(t *testing.T) {
+	for name, document := range map[string]string{
+		"empty":                `<Task><Settings><Enabled/></Settings></Task>`,
+		"whitespace":           `<Task><Settings><Enabled> </Enabled></Settings></Task>`,
+		"invalid":              `<Task><Settings><Enabled>maybe</Enabled></Settings></Task>`,
+		"nested-after-true":    `<Task><Settings><Enabled>true<Unexpected/></Enabled></Settings></Task>`,
+		"nested-after-false":   `<Task><Settings><Enabled>false<Unexpected/></Enabled></Settings></Task>`,
+		"nested-only":          `<Task><Settings><Enabled><Unexpected>true</Unexpected></Enabled></Settings></Task>`,
+		"repeated":             `<Task><Settings><Enabled/><Enabled>true</Enabled></Settings></Task>`,
+		"wrong-root":           `<Other><Settings/></Other>`,
+		"truncated":            `<Task><Settings/>`,
+		"missing-root":         `<!-- no document element -->`,
+		"prefix-text":          `invalid<Task><Settings/></Task>`,
+		"suffix-text":          `<Task><Settings/></Task>invalid`,
+		"multiple-roots":       `<Task><Settings/></Task><Task/>`,
+		"malformed-tail":       `<Task><Settings/></Task><!--`,
+		"trailing-declaration": `<Task/><?xml version="1.0"?>`,
+	} {
+		for encoding, raw := range map[string][]byte{
+			"utf8":     []byte(document),
+			"utf8-bom": append([]byte{0xef, 0xbb, 0xbf}, []byte(document)...),
+			"utf16le":  recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.LittleEndian, true),
+			"utf16be":  recoveryUTF16(`<?xml version="1.0" encoding="UTF-16"?>`+document, binary.BigEndian, true),
+		} {
+			t.Run(name+"/"+encoding, func(t *testing.T) {
+				if enabled, err := parseTaskEnabled(raw); err == nil {
+					t.Fatalf("invalid document used Enabled default: enabled=%v", enabled)
+				}
+			})
+		}
+	}
+}
+
+func TestOmittedTaskEnabledRecoveryStillRetainsFirstRecord(t *testing.T) {
+	enabled, err := parseTaskEnabled([]byte(`<Task><Settings/></Task>`))
+	if err != nil || !enabled {
+		t.Fatalf("omission: enabled=%v err=%v", enabled, err)
+	}
+	path := filepath.Join(t.TempDir(), "task.json")
+	first := recoverySnapshot{SchemaVersion: 1, Hostname: "ARCADE", Kind: "task", Name: `\Reconnect`, Enabled: &enabled}
+	if err := retainRecoverySnapshot(path, first); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := false
+	first.Enabled = &disabled
+	if err := retainRecoverySnapshot(path, first); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("repeat overwrote original default-enabled recovery state")
 	}
 }
