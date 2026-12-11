@@ -24,12 +24,14 @@ with os.fdopen(fd) as f:
 
 type currentWorkerBinding struct {
 	WorkerIdentity
-	Root                     string `json:"root"`
-	WorkspaceID              string `json:"workspaceId"`
-	NativeActivityExecutable string `json:"nativeActivityExecutable,omitempty"`
-	ReceivingDirectory       string `json:"receivingDirectory"`
-	ReceivingReceipt         string `json:"receivingReceipt"`
-	Context                  struct {
+	Root                           string `json:"root"`
+	WorkspaceID                    string `json:"workspaceId"`
+	NativeActivityExecutable       string `json:"nativeActivityExecutable,omitempty"`
+	NativeActivityResultPath       string `json:"nativeActivityResultPath,omitempty"`
+	NativeActivityNotificationPath string `json:"nativeActivityNotificationPath,omitempty"`
+	ReceivingDirectory             string `json:"receivingDirectory"`
+	ReceivingReceipt               string `json:"receivingReceipt"`
+	Context                        struct {
 		Path       string   `json:"path"`
 		PrefixArgs []string `json:"prefixArgs"`
 	} `json:"context"`
@@ -52,7 +54,7 @@ func parseCurrentWorkerBindings(data []byte, stations []Station) ([]currentWorke
 	}
 	seen := map[string]bool{}
 	for _, b := range document.Bindings {
-		if !b.valid() || !known[b.Station] || !filepath.IsAbs(b.Root) || !filepath.IsAbs(b.ReceivingDirectory) || b.Context.Path != filepath.Join(b.ReceivingDirectory, "context") || b.ReceivingReceipt != filepath.Join(b.ReceivingDirectory, "RECIPIENT-BINDING.json") || len(b.Context.PrefixArgs) != 0 || seen[b.slotKey()] {
+		if !b.valid() || !known[b.Station] || !filepath.IsAbs(b.Root) || !validWorkerBindingTransport(b) || seen[b.slotKey()] {
 			return nil, fmt.Errorf("invalid or duplicate pinned worker binding")
 		}
 		seen[b.slotKey()] = true
@@ -63,6 +65,9 @@ func parseCurrentWorkerBindings(data []byte, stations []Station) ([]currentWorke
 type currentWorkerReader func(context.Context, currentWorkerBinding) (CurrentWorker, error)
 
 func readCurrentWorker(ctx context.Context, b currentWorkerBinding) (CurrentWorker, error) {
+	if b.NativeActivityResultPath != "" {
+		return readNativeTransportWorker(ctx, b)
+	}
 	output, _, outcome := runConfiguredProbe(ctx, b.Context.Path, "/run/current-system/sw/bin/python3", "-c", currentWorkerGuestRead)
 	if outcome == "cleanup_failed" {
 		return CurrentWorker{}, errPublicationCleanup

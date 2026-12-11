@@ -14,7 +14,11 @@ import (
 
 // Cache provenance only; this value authorizes no operation.
 func nativePinBinding(pin currentWorkerBinding) string {
-	data, _ := json.Marshal([]any{pin.WorkerIdentity, pin.Root, pin.WorkspaceID, pin.NativeActivityExecutable})
+	values := []any{pin.WorkerIdentity, pin.Root, pin.WorkspaceID, pin.NativeActivityExecutable}
+	if pin.NativeActivityResultPath != "" {
+		values = append(values, pin.NativeActivityResultPath, pin.NativeActivityNotificationPath, pin.ReceivingReceipt)
+	}
+	data, _ := json.Marshal(values)
 	sum := sha256.Sum256(data)
 	return fmt.Sprintf("%x", sum)
 }
@@ -40,6 +44,9 @@ func readNativeActivity(ctx context.Context, pin currentWorkerBinding, row nativ
 	a := row.Association
 	if !a.valid(time.Now()) || pin.WorkerIdentity != row.allocation().WorkerIdentity || pin.Root != a.Root || pin.WorkspaceID != a.WorkspaceID || !validNativeExecutable(pin.NativeActivityExecutable) {
 		return nativeReadRecord{}, fmt.Errorf("native activity has no compatible installed reader pin")
+	}
+	if pin.NativeActivityResultPath != "" {
+		return readNativeTransportObservation(ctx, pin, row)
 	}
 	payload, err := json.Marshal(a)
 	if err != nil || len(payload)+1 > nativeAssociationLimit {

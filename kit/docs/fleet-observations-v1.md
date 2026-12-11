@@ -237,3 +237,72 @@ atomic; failed scopes are quarantined across subsequent updates in the same cycl
 All local reader groups settle before the cycle completes. Native cleanup failure
 keeps the final frame incomplete and returns nonzero. There is no new daemon,
 model worker, arbitrary input command, admission service or automatic deployment.
+
+## Fixed-owner transport wire compatibility
+
+The bounded native notification projection accepts the genuine
+`fleet/native-activity-binding` notification and retains its original `params`
+JSON bytes for the native reader's stdin. The full notification remains a
+separate provenance artifact. The reader takes the association object, not the
+notification wrapper. Projection does not invent fields, normalize source times,
+admit a placement, or prove a current actor.
+
+The fixed Controller transport returns an outer `success` flag, exact
+`workerIdentity` tuple and `authoring` result alongside independent public fit
+metadata. Outer success is not activity. Only `authoring.exit=0`,
+`privateBodyExported=false` and exact `nativePublicMetadata` matching the original
+association may become a native observation. Exit69 with the declared unavailable
+status remains unavailable, with no sample. Source `observedAt` is preserved;
+existing freshness rules still decide stale/current. Duplicate keys, missing
+required values, mismatched identities, unknown native statuses and bounded-JSON
+violations refuse.
+
+These conversion helpers do not select or invoke a transport, add a diagnostic
+configuration field, publish observations or bypass the current worker/placement
+join. A future configured route must consume the qualified owner entry and its
+whole-phase admission, transport lifetime and receiving result through the
+normal source workflow. No arbitrary command selection comes from event data.
+
+### Configured fixed-owner public result receiving
+
+The existing `currentWorkerBindingsPath` file may opt one binding into received
+public result mode by declaring `nativeActivityResultPath` and
+`nativeActivityNotificationPath`. Both must be canonical absolute public file
+paths. `receivingReceipt` names the actual owner receiving receipt;
+`nativeActivityExecutable` remains the actual immutable native reader pin.
+The binding retains the normal exact `station`, source-owned string `slot`,
+`workerUuid`, `workerGeneration`, `root` and `workspaceId`. In this mode omit
+`receivingDirectory` and `context`: they are not manufactured legacy descriptors.
+Mixed legacy/result bindings refuse. Other legacy bindings retain their existing
+fixed context and receipt geometry unchanged.
+
+Environment supplies the original complete notification and the actual received
+Controller result as regular public files. Devkit's bounded managed self-reader
+polls those files; it never invokes the Controller route, starts a native actor,
+changes fit, or refreshes the underlying result. The owner remains responsible
+for the real read's qualified transport, current guards, result receiving and
+lifetime. Local telemetry/Windows exclusions and existing mode guards apply.
+
+A fully successful result must match the configured worker and original
+association. Its `nativeLinuxSampleAt` supplies worker verification time, and its
+native sample's `observedAt` supplies activity time independently. Reading a file
+again renews neither. Unavailable69, missing/invalid source or absent verification
+time cannot refresh worker identity through this mode. Publication writes and
+failure cutoffs use the existing atomic worker/native update paths. A current
+Scheduler allocation and active exact native binding are still required before
+activity reads are scheduled and admitted. Withdrawn allocations never revive;
+this mode does not publish assignments or availability.
+
+Owner input is incomplete until all three real public paths (notification,
+received result, receiving receipt) and the exact binding are supplied. A source
+fixture, transport success flag, prepared route or a configured path is not live
+qualification or evidence that a read ran.
+
+The two public input files use a dedicated managed no-follow reader on the Linux
+Controller family. It opens the final component with `O_NOFOLLOW|O_NONBLOCK`,
+requires a regular bounded opened object and compares its identity to the path
+before/after reading; replacement or a final symlink refuses without returning
+bytes. Unsupported platforms refuse this optional mode. Legacy publication and
+fixed-context readers are unchanged. Managed cleanup errors remain classified
+through both the worker and native wrapper chains, keeping receiving incomplete
+rather than treating failed cleanup as ordinary unavailable data.
