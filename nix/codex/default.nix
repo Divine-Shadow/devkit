@@ -1,27 +1,29 @@
-{ pkgs, source, rustOverlaySource, officialCodex }:
+{ pkgs, source, rustOverlaySource, officialCodex, version }:
 let
-  version = "0.167.1";
+  rustVersion = "1.99.1";
   rustPkgs = import pkgs.path {
     system = pkgs.system;
     overlays = [ (import rustOverlaySource) ];
   };
-  rust = rustPkgs.rust-bin.stable."1.95.0".minimal;
+  rust = rustPkgs.rust-bin.stable.${rustVersion}.minimal;
   rustPlatform = pkgs.makeRustPlatform { cargo = rust; rustc = rust; };
   cargoLock = {
-    # Release Cargo.toml is 0.167.1 while upstream's lock still labels its 171
+    # The release workspace uses 0.177.1. Its lock still labels its 180
     # workspace members 0.0.0. Only those labels are normalized in this lock.
     lockFile = ./Cargo.lock;
     outputHashes = {
+      # V8 fork moved. Tree 93a3f41c and every submodule pointer are unchanged.
       "v8-152.2.0" = "sha256-y7tZjz7gEBgxhllKWMTEn0VlCDF/NQrdORYeZBOLEU4=";
-      "mxc-sdk-1.0.0" = "sha256-AI4l2yCbB/4UWweLFhEefEPqSt/ZB1V+Mk/svdAT8No=";
+      "mxc-sdk-1.1.0" = "sha256-74e6KZTaErXycDIB5LxQduNvLhv1ULHlHmjmEW7sNmk=";
       "h3-0.0.8" = "sha256-fgE0AMj5d4iattTC/yQwnACV8uEu+KR7wD29xfEm8M0=";
-      "crossterm-0.29.0" = "sha256-7ZzFZ6c6uU27ZxCGOPK82Aia4CzTnJwksAfbpTMPikY=";
+      "crossterm-0.29.0" = "sha256-XI1HM9xpS152Fx49TEvnnXNOJ7ikKWVQaYDxg+/ngOg=";
       "nucleo-0.5.0" = "sha256-Hm4SxtTSBrcWpXrtSqeO0TACbUxq3gizg1zD/6Yw/sI=";
       "nucleo-matcher-0.3.1" = "sha256-Hm4SxtTSBrcWpXrtSqeO0TACbUxq3gizg1zD/6Yw/sI=";
-      "rmcp-3.5.1" = "sha256-yczrrD6SnXhblos5oU6fbyDc7vkRah9DsF41hcaKzi4=";
+      "rmcp-3.6.0" = "sha256-yuWdAHp7ow5RkhQfnjot3Zxy17iGnkGdGYRB3T0kUgQ=";
       "runfiles-0.1.0" = "sha256-uJpVLcQh8wWZA3GPv9D8Nt43EOirajfDJ7eq/FB+tek=";
-      "tokio-tungstenite-0.28.0" = "sha256-V1xmnrfRWOcZZogelZEA4vvyMj2awCfHVA5/glQ6KAI=";
-      "tungstenite-0.27.0" = "sha256-VVHhk7l9J/sEmG3q/UuV/sQ3f+fGsmq5vumSy8vbMvw=";
+      "sqlx-core-0.9.0" = "sha256-kLvUfUy6vmL9LYU7nzHv+iB6cIJm2CjDf9Yo6wpWrWg=";
+      "tokio-tungstenite-0.28.0" = "sha256-fTNFTRNKyV6gwpoYzqKfBG1VKbF5Foh3OLwj9gkf44M=";
+      "tungstenite-0.27.0" = "sha256-iskbqB2ebP+4iyRE4Ve5TgGXt9z12/Dpznhmwh0wrvI=";
     };
   };
   # Keep the dependency's own upstream lock provenance available to its
@@ -29,15 +31,15 @@ let
   # Windows versions, so the guard's parent-directory fallback is ambiguous.
   mxcSource = pkgs.fetchgit {
     url = "https://github.com/microsoft/mxc";
-    rev = "b21120168d70befe12356411423266bfef168446";
-    hash = "sha256-AI4l2yCbB/4UWweLFhEefEPqSt/ZB1V+Mk/svdAT8No=";
+    rev = "c66201839d63cae2239db5e92f1f1d6076cf5181";
+    hash = "sha256-74e6KZTaErXycDIB5LxQduNvLhv1ULHlHmjmEW7sNmk=";
     fetchSubmodules = true;
   };
   cargoVendor = rustPlatform.importCargoLock cargoLock;
   cargoDeps = pkgs.runCommand "cargo-vendor-dir" {
     nativeBuildInputs = [ pkgs.python3 ];
   } ''
-    python3 - ${./Cargo.lock} ${mxcSource}/src/Cargo.lock ${cargoVendor}/mxc-sdk-1.0.0/Cargo.toml <<'PY'
+    python3 - ${./Cargo.lock} ${mxcSource}/src/Cargo.lock ${cargoVendor}/mxc-sdk-1.1.0/Cargo.toml <<'PY'
 import sys, tomllib
 from pathlib import Path
 root, upstream, manifest = [tomllib.loads(Path(path).read_text()) for path in sys.argv[1:]]
@@ -54,10 +56,10 @@ PY
     mkdir -p "$out"
     cp -a ${cargoVendor}/. "$out/"
     chmod u+w "$out"
-    rm "$out/mxc-sdk-1.0.0"
-    cp -aL ${cargoVendor}/mxc-sdk-1.0.0 "$out/mxc-sdk-1.0.0"
-    chmod u+w "$out/mxc-sdk-1.0.0"
-    cp ${mxcSource}/src/Cargo.lock "$out/mxc-sdk-1.0.0/Cargo.lock"
+    rm "$out/mxc-sdk-1.1.0"
+    cp -aL ${cargoVendor}/mxc-sdk-1.1.0 "$out/mxc-sdk-1.1.0"
+    chmod u+w "$out/mxc-sdk-1.1.0"
+    cp ${mxcSource}/src/Cargo.lock "$out/mxc-sdk-1.1.0/Cargo.lock"
   '';
   upstream = pkgs.callPackage (source + "/codex-rs") {
     inherit rustPlatform version;
@@ -80,14 +82,15 @@ PY
     };
   });
   provenance = {
-    upstreamRevision = "0a94398fa60c4fac0e7659e4213a0a36e613dd46";
+    upstreamRevision = source.rev;
     upstreamVersion = version;
-    acceptedSourceCommit = "b3e1e01cd3304f4247fa79dc33a2032436131d43";
+    acceptedSourceCommit = source.rev;
+    patchScope = "web-search-jsonl-regression-only";
     patchSHA256 = builtins.hashFile "sha256" ./web-search-json.patch;
     normalizedLockSHA256 = builtins.hashFile "sha256" ./Cargo.lock;
-    rustVersion = "1.95.0";
+    inherit rustVersion;
     executableTarget = pkgs.stdenv.hostPlatform.rust.rustcTarget;
-    resourcesFromOfficialRelease = "rust-v0.167.1";
+    resourcesFromOfficialRelease = "rust-v${version}";
     officialBundle = toString officialCodex;
     mxcBindingLockSource = "${mxcSource}/src/Cargo.lock";
   };
@@ -104,10 +107,12 @@ in pkgs.runCommand "codex-${version}-web-search-json" {
   install -m 0755 ${native}/bin/codex "$out/bin/codex"
   ln -s ../codex-path/rg "$out/bin/rg"
   test -x "$out/bin/codex-code-mode-host"
+  test -x "$out/bin/codex-exec-server"
   test -x "$out/bin/rg"
   test -x "$out/codex-resources/bwrap"
   test -d "$out/codex-resources/voice"
-  "$out/bin/codex" --version | grep -Fx 'codex-cli 0.167.1'
+  "$out/bin/codex" --version | grep -Fx 'codex-cli ${version}'
+  "$out/bin/codex" app-server --help | grep -F -- '--listen'
   mkdir -p "$out/share/codex-source"
   cp ${pkgs.writeText "codex-source.json" (builtins.toJSON provenance)} "$out/share/codex-source/source.json"
   sha256sum "$out/bin/codex" > "$out/share/codex-source/binary.sha256"
