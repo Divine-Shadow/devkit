@@ -37,9 +37,10 @@ source, Rust overlay and helper bundle.
 
 Run upstream Rust formatting and the complete `codex-exec` crate suite on the
 patched release, including the raw JSONL identity regression. Build the actual
-package with `nix build --no-write-lock-file .#packages.x86_64-linux.codex`
-on the native builder. Assembly checks the version, app-server interface and
-resource layout. Inspect `share/codex-source/source.json` for the upstream
+package on the native builder with
+`nix build --output-lock-file /dev/null .#packages.x86_64-linux.codex`.
+Assembly checks the version, app-server interface and resource layout.
+Inspect `share/codex-source/source.json` for the upstream
 revision, test patch, normalized lock, Rust version, target and official
 bundle. Match `binary.sha256` to the assembled executable.
 
