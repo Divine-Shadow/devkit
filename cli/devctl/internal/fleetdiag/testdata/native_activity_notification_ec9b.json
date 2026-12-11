@@ -1,0 +1,16 @@
+{
+  "method": "fleet/native-activity-binding",
+  "params": {
+    "target": "product-worker-1",
+    "workerUuid": "40ce8d3a-2647-4372-bebe-7db0a5696cd1",
+    "workerGeneration": "0863c9cb-5c60-4ef1-8718-f9452e0b7cfa",
+    "workspaceId": "ram-private-owner-capability-20261211",
+    "root": "/workspaces/product/ram-private-owner-capability-20261211",
+    "schemaVersion": 1,
+    "provider": "native",
+    "readBindingRef": "ioha_vce",
+    "threadId": "01a2637f-010c-78e1-b4a7-ba14300ada07",
+    "turnId": "01a2637f-1f00-70c3-8495-8db38953de57",
+    "associatedAt": "2026-12-11T05:06:45.192459+00:00"
+  }
+}

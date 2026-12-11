@@ -208,11 +208,14 @@ var errPublicationCleanup = errors.New("observation publication helper cleanup f
 // performs potentially blocking filesystem operations. Verify the opened object,
 // not an earlier path stat; never read a FIFO/device or an unbounded stream.
 func PublicationReadMain(args []string, stdout io.Writer) (bool, int) {
-	if len(args) == 0 || args[0] != publicationReadArgument {
+	if len(args) == 0 || (args[0] != publicationReadArgument && args[0] != nativeTransportReadArgument) {
 		return false, 0
 	}
 	if len(args) != 2 {
 		return true, 2
+	}
+	if args[0] == nativeTransportReadArgument {
+		return true, nativeTransportPublicReadFile(args[1], stdout)
 	}
 	return true, publicationReadFile(args[1], stdout)
 }

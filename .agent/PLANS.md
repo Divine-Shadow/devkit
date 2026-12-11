@@ -1,5 +1,7 @@
 # Devkit ExecPlans
 
+Active bounded bsp-8jo compatibility: [Fixed-owner native activity wire](execplans/native-activity-wire-compatibility-20261211.md).
+
 Active bounded Source supplier repair: [Selected native GUI registry projection](execplans/native-gui-manifest-bind-20261106.md).
 
 Active Source supplier repair: [Ordinary native exec owning lifecycle](execplans/native-exec-owned-lifecycle-20261102.md).
