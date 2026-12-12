@@ -1,97 +1,14 @@
-diff --git a/codex-rs/exec/src/event_processor_with_jsonl_output.rs b/codex-rs/exec/src/event_processor_with_jsonl_output.rs
---- a/codex-rs/exec/src/event_processor_with_jsonl_output.rs
-+++ b/codex-rs/exec/src/event_processor_with_jsonl_output.rs
-@@ -303,7 +303,6 @@
-             ThreadItemPayload::WebSearch(item) => Some(ExecThreadItem {
-                 id: make_id(),
-                 details: ThreadItemDetails::WebSearch(WebSearchItem {
--                    id: item.id,
-                     query: item.query,
-                     action: match item.action {
-                         Some(ApiWebSearchAction::Search { query, queries }) => {
-diff --git a/codex-rs/exec/src/exec_events.rs b/codex-rs/exec/src/exec_events.rs
---- a/codex-rs/exec/src/exec_events.rs
-+++ b/codex-rs/exec/src/exec_events.rs
-@@ -296,7 +296,6 @@
- /// A web search request.
- #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
- pub struct WebSearchItem {
--    pub id: String,
-     pub query: String,
-     pub action: WebSearchAction,
-     /// Structured results returned by web search, when available.
 diff --git a/codex-rs/exec/tests/event_processor_with_json_output.rs b/codex-rs/exec/tests/event_processor_with_json_output.rs
 --- a/codex-rs/exec/tests/event_processor_with_json_output.rs
 +++ b/codex-rs/exec/tests/event_processor_with_json_output.rs
-@@ -403,7 +403,6 @@
-                 item: ExecThreadItem {
-                     id: "item_0".to_string(),
-                     details: ThreadItemDetails::WebSearch(WebSearchItem {
--                        id: "search-1".to_string(),
-                         query: "rust async await".to_string(),
-                         action: WebSearchAction::Search {
-                             query: Some("rust async await".to_string()),
-@@ -459,7 +458,7 @@
-             ));
- 
-             let mut expected_item = json!({
--                "id": "search-1",
-+                "id": "item_0",
-                 "type": "web_search",
-                 "query": url,
-                 "action": expected_action,
-@@ -511,6 +510,38 @@
-         ),
-     ));
- 
-+    // Exercise the raw JSONL serializer: serializing into a Value would hide
-+    // duplicate keys introduced by flattened item payloads.
-+    let lines = started
-+        .events
-+        .iter()
-+        .chain(&completed.events)
-+        .map(serde_json::to_string)
-+        .collect::<Result<Vec<_>, _>>()
-+        .expect("serialize web search lifecycle");
-+    assert_eq!(
-+        lines,
-+        vec![
-+            r#"{"type":"item.started","item":{"id":"item_0","type":"web_search","query":"","action":{"type":"other"}}}"#,
-+            r#"{"type":"item.completed","item":{"id":"item_0","type":"web_search","query":"rust async await","action":{"type":"search","query":"rust async await"}}}"#,
-+        ],
-+    );
-+    for (line, event) in lines
-+        .iter()
-+        .zip(started.events.iter().chain(&completed.events))
-+    {
-+        assert_eq!(
-+            serde_json::from_str::<ThreadEvent>(line).expect("round-trip web search event"),
-+            *event,
-+        );
-+    }
-+    assert!(
-+        serde_json::from_str::<ThreadEvent>(
-+            r#"{"type":"item.started","item":{"id":"item_0","type":"web_search","id":"exec-search","query":"","action":{"type":"other"}}}"#,
-+        )
-+        .is_err(),
-+        "duplicate item identities must remain invalid",
-+    );
-     assert_eq!(
-         started,
-         CollectedThreadEvents {
-@@ -518,7 +549,6 @@
-                 item: ExecThreadItem {
-                     id: "item_0".to_string(),
-                     details: ThreadItemDetails::WebSearch(WebSearchItem {
--                        id: "search-1".to_string(),
-                         query: String::new(),
-                         action: WebSearchAction::Other,
-                         results: None,
-@@ -535,7 +565,6 @@
-                 item: ExecThreadItem {
-                     id: "item_0".to_string(),
-                     details: ThreadItemDetails::WebSearch(WebSearchItem {
--                        id: "search-1".to_string(),
-                         query: "rust async await".to_string(),
-                         action: WebSearchAction::Search {
-                             query: Some("rust async await".to_string()),
+@@ -519,6 +519,10 @@
+     // Serializing to a JSON value would silently overwrite duplicate keys.
+     for event in started.events.iter().chain(&completed.events) {
+         let line = serde_json::to_string(event).expect("serialize web search event");
++        assert_eq!(line.matches(r#""id":"item_0""#).count(), 1);
++        assert_eq!(line.matches(r#""call_id":"search-1""#).count(), 1);
++        let duplicate = line.replacen(r#""id":"item_0""#, r#""id":"item_0","id":"other""#, 1);
++        assert!(serde_json::from_str::<ThreadEvent>(&duplicate).is_err());
+         let decoded = serde_json::from_str::<ThreadEvent>(&line).expect("decode web search event");
+         assert_eq!(&decoded, event);
+     }

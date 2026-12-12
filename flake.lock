@@ -34,20 +34,37 @@
         "type": "github"
       }
     },
+    "codex-rust-overlay": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792087235,
+        "narHash": "sha256-vQHkG9lwSHJI3MVnyilP50hWW3TNnBWFTbLIurWgPhI=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "87ffb7f777aef2e2647fd8fd718a5b3cbc825588",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "87ffb7f777aef2e2647fd8fd718a5b3cbc825588",
+        "type": "github"
+      }
+    },
     "codex-source": {
       "flake": false,
       "locked": {
-        "lastModified": 1794333745,
+        "lastModified": 1796956407,
         "owner": "openai",
         "repo": "codex",
-        "rev": "0a94398fa60c4fac0e7659e4213a0a36e613dd46",
+        "rev": "68bee04c62461278e97c4b88a9b04770aaa8539b",
         "type": "github",
-        "narHash": "sha256-S63Qd9OGCACz1EK/IzH6LGsZxMovk0UBkOKtv/jnQ+I="
+        "narHash": "sha256-n6pZ7ZZAmWEpQPSavk2SpHnJ85xKPnItNott/hgXn3A="
       },
       "original": {
         "owner": "openai",
         "repo": "codex",
-        "rev": "0a94398fa60c4fac0e7659e4213a0a36e613dd46",
+        "rev": "68bee04c62461278e97c4b88a9b04770aaa8539b",
         "type": "github"
       }
     },
@@ -87,6 +104,7 @@
       "inputs": {
         "codex-native-tool-witness-rust-overlay": "codex-native-tool-witness-rust-overlay",
         "codex-native-tool-witness-source": "codex-native-tool-witness-source",
+        "codex-rust-overlay": "codex-rust-overlay",
         "codex-source": "codex-source",
         "nixpkgs": "nixpkgs",
         "nixpkgs-playwright": "nixpkgs-playwright"

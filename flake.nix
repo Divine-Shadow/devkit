@@ -4,7 +4,11 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
     codex-source = {
-      url = "github:openai/codex/0a94398fa60c4fac0e7659e4213a0a36e613dd46";
+      url = "github:openai/codex/68bee04c62461278e97c4b88a9b04770aaa8539b";
+      flake = false;
+    };
+    codex-rust-overlay = {
+      url = "github:oxalica/rust-overlay/87ffb7f777aef2e2647fd8fd718a5b3cbc825588";
       flake = false;
     };
     codex-native-tool-witness-source = {
@@ -21,7 +25,7 @@
   };
 
   outputs =
-    { self, nixpkgs, nixpkgs-playwright, codex-source, codex-native-tool-witness-source, codex-native-tool-witness-rust-overlay, ... }:
+    { self, nixpkgs, nixpkgs-playwright, codex-source, codex-rust-overlay, codex-native-tool-witness-source, codex-native-tool-witness-rust-overlay, ... }:
     let
       systems = [
         "x86_64-linux"
@@ -49,7 +53,8 @@
           hashicorpArch = "amd64";
           goArch = "amd64";
           codexAsset = "codex-package-x86_64-unknown-linux-musl";
-          codexHash = "sha256-qUXfPfg+hJ3Xt0eH4n+KRZwZRrDjr+Pcju+KjRhF/U8=";
+          codexHash = "sha256-rd3aVOSGpB44twB3HUuw2hodUcx3orV9vQ6/sI8Gq/M=";
+          witnessBundleHash = "sha256-qUXfPfg+hJ3Xt0eH4n+KRZwZRrDjr+Pcju+KjRhF/U8=";
           dockerHash = "sha256-T3mLPuHgFA6rW/MLDtxOhPTNtTJVpCncO7rpUkhF1kA=";
           goHash = "sha256-unnUUmECV1GWJzQWI5zKQYplHgScKwmfMVnbhee63n0=";
           terraformHash = "sha256-GG4BRfXl8uuXy9eFvHjyG65O8VEZNJ9q1PpTW4OxDfg=";
@@ -60,23 +65,24 @@
           hashicorpArch = "arm64";
           goArch = "arm64";
           codexAsset = "codex-package-aarch64-unknown-linux-musl";
-          codexHash = "sha256-7z4UQ6d5XVlvFgGlM9ciWhAwSI1gyWWvHwYQq5WIkDE=";
+          codexHash = "sha256-BST1HEqKcK99NLIz/mN/t2YoO2qpgD9z1Nm78NjN4wU=";
+          witnessBundleHash = "sha256-7z4UQ6d5XVlvFgGlM9ciWhAwSI1gyWWvHwYQq5WIkDE=";
           dockerHash = "sha256-5rU3Jac3Y6s/mIxz+HcurtQpdUwaV521/xHyGZD9GBc=";
           goHash = "sha256-qOF3w1TS5KG2ECCso1YuJ+o+j4JH7KMXDj+h4ML553E=";
           terraformHash = "sha256-+FhoeYg0VYI59hSINIhACPJyJUj4QDTJsPYpNLLXPrs=";
           packerHash = "sha256-3SltdD3UWTMEMHWDz/UpC7qbho/CsLYFtkVm+BQcpyg=";
         };
       };
-      codexVersion = "0.167.1";
-      codexReleaseTag = "rust-v${codexVersion}";
+      codexVersion = "0.177.1";
       mkOfficialCodex =
-        pkgs:
+        pkgs: version: hash:
+        let codexReleaseTag = "rust-v${version}"; in
         pkgs.stdenvNoCC.mkDerivation {
           pname = "codex";
           version = codexReleaseTag;
           src = pkgs.fetchurl {
             url = "https://github.com/openai/codex/releases/download/${codexReleaseTag}/${systemDetails.${pkgs.system}.codexAsset}.tar.gz";
-            hash = systemDetails.${pkgs.system}.codexHash;
+            inherit hash;
           };
           dontUnpack = true;
           installPhase = ''
@@ -647,8 +653,9 @@
           codex = import ./nix/codex {
             inherit pkgs;
             source = codex-source;
-            rustOverlaySource = codex-native-tool-witness-rust-overlay;
-            officialCodex = mkOfficialCodex pkgs;
+            version = codexVersion;
+            rustOverlaySource = codex-rust-overlay;
+            officialCodex = mkOfficialCodex pkgs codexVersion systemDetails.${pkgs.system}.codexHash;
           };
           devctl = mkProductionDevctl pkgs;
           fleet-mode = pkgs.runCommand "devkit-fleet-mode" {
@@ -736,7 +743,8 @@
             inherit pkgs;
             source = codex-native-tool-witness-source;
             rustOverlaySource = codex-native-tool-witness-rust-overlay;
-            officialCodex = mkOfficialCodex pkgs;
+            # Keep the independent diagnostic's existing bundle unchanged.
+            officialCodex = mkOfficialCodex pkgs "0.167.1" systemDetails.${pkgs.system}.witnessBundleHash;
           };
         }
       );
