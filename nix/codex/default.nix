@@ -8,7 +8,7 @@ let
   rust = rustPkgs.rust-bin.stable.${rustVersion}.minimal;
   rustPlatform = pkgs.makeRustPlatform { cargo = rust; rustc = rust; };
   cargoLock = {
-    # The release workspace uses 0.177.1. Its lock still labels its 180
+    # The release workspace uses 0.177.3. Its lock still labels its 180
     # workspace members 0.0.0. Only those labels are normalized in this lock.
     lockFile = ./Cargo.lock;
     outputHashes = {

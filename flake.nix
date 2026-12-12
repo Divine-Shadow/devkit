@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
     codex-source = {
-      url = "github:openai/codex/68bee04c62461278e97c4b88a9b04770aaa8539b";
+      url = "github:openai/codex/58a34cdec07973026e933ce8ee6d436df11d22b9";
       flake = false;
     };
     codex-rust-overlay = {
@@ -53,7 +53,7 @@
           hashicorpArch = "amd64";
           goArch = "amd64";
           codexAsset = "codex-package-x86_64-unknown-linux-musl";
-          codexHash = "sha256-rd3aVOSGpB44twB3HUuw2hodUcx3orV9vQ6/sI8Gq/M=";
+          codexHash = "sha256-OFrSO6blyD/s09uo4B8Dsao/htGD4IKKDnr4aZ8NuFA=";
           witnessBundleHash = "sha256-qUXfPfg+hJ3Xt0eH4n+KRZwZRrDjr+Pcju+KjRhF/U8=";
           dockerHash = "sha256-T3mLPuHgFA6rW/MLDtxOhPTNtTJVpCncO7rpUkhF1kA=";
           goHash = "sha256-unnUUmECV1GWJzQWI5zKQYplHgScKwmfMVnbhee63n0=";
@@ -65,7 +65,7 @@
           hashicorpArch = "arm64";
           goArch = "arm64";
           codexAsset = "codex-package-aarch64-unknown-linux-musl";
-          codexHash = "sha256-BST1HEqKcK99NLIz/mN/t2YoO2qpgD9z1Nm78NjN4wU=";
+          codexHash = "sha256-osyAy4T3KSFtDFIwSss1jN5vCJmxUwa7yB6ZXs7lUAI=";
           witnessBundleHash = "sha256-7z4UQ6d5XVlvFgGlM9ciWhAwSI1gyWWvHwYQq5WIkDE=";
           dockerHash = "sha256-5rU3Jac3Y6s/mIxz+HcurtQpdUwaV521/xHyGZD9GBc=";
           goHash = "sha256-qOF3w1TS5KG2ECCso1YuJ+o+j4JH7KMXDj+h4ML553E=";
@@ -73,7 +73,7 @@
           packerHash = "sha256-3SltdD3UWTMEMHWDz/UpC7qbho/CsLYFtkVm+BQcpyg=";
         };
       };
-      codexVersion = "0.177.1";
+      codexVersion = "0.177.3";
       mkOfficialCodex =
         pkgs: version: hash:
         let codexReleaseTag = "rust-v${version}"; in
