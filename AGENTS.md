@@ -36,11 +36,14 @@ Principles
 - Single path: use `kit/scripts/devkit` as the canonical entrypoint. It execs the compiled CLI at `kit/bin/devctl`.
 - No fallbacks: wrappers must not silently fall back to alternative scripts or binaries. If the binary is missing, fail loudly with a clear message and instructions to build it.
 - Minimal wrappers: keep shell wrappers as thin exec shims only; no hidden logic.
-- Human-authored Codex GUI conversation content and goals are durable authority.
-  The package-owned selected-slot and whole-prefix `dev-all` resets must finish
-  the source-derived cold history snapshot before deleting a Codex home. Never
-  add a bypass, manual SQLite copy, automatic restore/import, or retention
-  pruning to the reset path.
+- Protect durable records in Beads. Never attempt to preserve unpassed work,
+  including by copying or snapshotting a workspace. Never wait for a predecessor.
+  Both selected-slot and whole-prefix `dev-all` resets validate the selected
+  persistent home and references. Matching homes and slot state permit retention
+  in place without a cold copy. Where package-owned cold capture applies, the
+  safeguards below remain mandatory. Never bypass reset checks, capture manually,
+  copy SQLite files manually, automatically restore or import history, or prune
+  retained records in either reset path.
 - A referenced malformed GUI rollout may cross a reset boundary only through
   the source-derived raw cold-quarantine class: retain its exact bytes and
   digest, prove a matching session identity, bind the durable objective to its
@@ -55,11 +58,11 @@ Principles
   remain strict. Query/integrity failures, physical ambiguity, source races and
   missing identity/mapping still refuse. No row edit, fabricated body, automatic
   import or history pruning follows. See `docs/decision-framework/governance_decisions/20261016_available_gui_reference_v4_custody.md`.
-- Persistent operator workspaces are protected user data, not disposable Product
-  leases. Their working files (including uncommitted changes), Codex database,
-  and session history must be outside reset-owned roots or explicitly excluded
-  from reset. No cleanup or authentication repair may erase them. Ordinary
-  Product execution disposal remains scoped to its declared leased roots.
+- Environment replaces failed disposable allocations immediately, including
+  partial constructions. A workspace name, operator label, home, dirty checkout
+  or local history creates no exception. Keep disposal within the authorized
+  allocation. Leave unknown occupants untouched for Environment. Protect
+  unrelated users, credentials, accepted history and outstanding effects.
 - Native `dev-all` Git custody is lane-local. Fresh and reconstructed lanes use
   `.devkit/git/agentN/<repo>.git`; selected-slot reset and bootstrap own exactly
   that lane's common repository. An active sibling retains byte-for-byte

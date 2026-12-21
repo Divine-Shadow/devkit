@@ -19,7 +19,10 @@ git clone git@github.com:Divine-Shadow/ouroboros-ide.git "$workspace/agent-workt
 This is the existing native entry. The explicit host root selects mutable
 geometry; runtime authority remains the immutable package. Worktrees and
 state default to agent-worktrees and .devkit/native-agents beneath that root.
-Persistent user homes and conversation history retain their reset protections.
+Have Environment replace failed disposable supply immediately from accepted
+source before investigation or repair. Never attempt to preserve unpassed
+work, including by copying or snapshotting a workspace. Never delay replacement
+for local history.
 
 The sandbox uses bubblewrap, isolated worktree/home mounts, a read-only Nix
 store, excluded Windows mounts, and a separate network namespace. Network

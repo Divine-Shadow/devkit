@@ -109,8 +109,11 @@ A selected-slot reset accepts an exact shared manifest or a canonical larger
 manifest whose current-capacity prefix exactly matches source-derived geometry.
 It preserves the entire existing manifest, unrelated suffix homes, Git metadata,
 processes and GUI history. It does not retire surplus slots merely because a
-source count was reduced. Mandatory selected GUI history is still captured in
-the selected workspace before any selected home deletion. A pending, malformed
+source count was reduced. The installed reset validates the selected persistent
+home and references. A matching home and slot state permit retention in place
+without a cold copy. Other applicable resets use package-owned cold capture.
+Respect all installed checks and refusals. Never perform manual capture or
+delay replacement for local history. A pending, malformed
 or symlinked global manifest-shrink journal refuses; selected reset does not
 recover an unrelated transaction. No broader writable history mount is needed.
 
@@ -192,6 +195,19 @@ Use the same broker socket and state-root overrides on `down` that were used on
 `up` when running isolated smokes.
 
 ## Troubleshooting
+
+Reconnect a lost client normally when the assigned supply is known healthy.
+Correct ordinary implementation failures in place on healthy supply. Leave
+unknown occupants untouched for Environment.
+
+For failed or degraded disposable supply, including partial construction, have
+Environment withdraw and replace it immediately from accepted source, even on
+the same package. Replace before diagnosis, reproduction or repair. Protect
+durable records in Beads. Never attempt to preserve unpassed work, including
+by copying or snapshotting a workspace. Never wait for the previous holder or
+salvage. Reproduce only with separate authorization on fresh isolated supply.
+Maintain independent custody of all effects, including partial and uncertain
+effects, through disposition. Never repeat an uncertain effect.
 
 Broker:
 
@@ -366,12 +382,21 @@ uses source defaults.selected_agents when present; defaults.agents remains the
 contiguous prefix capacity for existing lifecycle/reset operations. A sparse
 selection does not prepare its numeric holes or write the shared manifest.
 
-Selected construction requires new absent lane, home, state and lane-Git roots.
+Selected construction requires absent lane, home, state and lane-Git roots.
 It atomically claims only those roots under existing reset coordination, uses
 normal source-owned Git/SSH and auth/config supply, and never imports a retained
-history projection or legacy context. Partial failures are retained and cannot
-be silently retried as fresh. The private selected-preparation.json completion
-binds the created root identities for ordinary same-target reconnection; CLI
-output is still text and does not establish native topology or useful work.
+history projection or legacy context. On partial failure, have Environment
+withdraw and replace the allocation immediately from accepted source, even on
+the same package, before diagnosis, reproduction or repair. Never wait for
+the previous holder or salvage. Reproduce only with separate authorization
+on fresh isolated supply. Environment owns disposition of any remaining roots.
+Maintain independent custody of all effects, including partial and uncertain
+effects, through settlement. Never repeat an uncertain effect, retry occupied
+roots as fresh or bypass an installed refusal. Construction confers no
+additional authority.
+
+The private `selected-preparation.json` completion binds the created root
+identities for ordinary same-target reconnection on healthy supply. CLI output
+is text and cannot establish native topology or useful work.
 Do not execute a development checkout/package as live Fleet authority.
 

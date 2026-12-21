@@ -101,9 +101,10 @@ existing package-owned SSH authority; it must not independently choose an
 allocation by assuming a historical physical parent-directory prefix.
 
 For an independent Product allocation, select the applicable isolated workspace
-constructor and its matching immutable target projection together. Preserve the
-physical worktree, durable home/state and history; a caller argument alone does
-not update the declaration. The fixed target manifest and immutable config are
+constructor and its matching immutable target projection together. Verify the
+effective typed selection against the assigned physical worktree, home and
+state. Maintain isolation throughout use. A caller argument alone cannot
+update the declaration. The fixed target manifest and immutable config are
 reselected before consumption. Caller SSH command/variant, home or known-host
 substitutions remain refused; keys, trust and the current execution connector
 remain owned by their existing suppliers.
