@@ -21,24 +21,33 @@ source of the runtime that launches it.
 
 ## Workflow
 
-1. Reproduce the failure through `kit/scripts/devkit`, which must execute the
-   packaged `kit/bin/devctl`.
-2. Identify the generic source invariant that failed: immutable executable
-   selection, Git/SSH, proxy, sandbox, credential hydration, worktree
-   construction, process supervision, or readiness.
-3. Repair that invariant in Devkit source and verify it through the same real
-   code path. Do not add a fallback, caller-selected executable, ambient-PATH
-   dependency, or Product-specific compatibility layer.
-4. Rebuild and converge the canonical package. Discard the failed consumer and
-   validate on a fresh consumer when the repair changes its closure or runtime
-   assumptions. Reuse unrelated healthy consumers after cheap identity checks.
-5. Report the source repair and executable result. Do not substitute status,
-   documentation, package membership, or a synthetic fixture for a working
-   consumer.
-
-Protect accepted published history, external data, and active external
-transactions. Tasks, processes, homes, worktrees, sockets, and failed partial
-attempts are replaceable. Never preserve them merely to avoid reconstruction.
+1. Distinguish a lost client from failed supply. Reconnect normally to a known
+   healthy assignment. Correct implementation failures in place on healthy
+   supply. Leave unknown occupants untouched for Environment.
+2. For failed or degraded disposable supply, including partial
+   construction, have Environment immediately withdraw the allocation and
+   start replacement from accepted source, even on the same package. Never
+   wait for diagnosis, salvage or the previous holder. In parallel, the
+   supplier diagnoses from permitted evidence and corrects generic defects on
+   healthy supply, even if replacement is blocked. Never repair or reactivate
+   the failed allocation, even to collect evidence. Protect durable records in
+   Beads. Never attempt to preserve unpassed work, including by copying or
+   snapshotting a workspace. Maintain independent custody of all effects
+   through settlement, including partial and uncertain effects. Never repeat
+   an uncertain effect.
+3. When separately authorized, reproduce on fresh isolated supply through
+   `kit/scripts/devkit`, which must exec the packaged `kit/bin/devctl`. Locate
+   the first failure in immutable executable selection, Git, SSH, proxy,
+   sandbox, credential hydration, worktree construction, process supervision
+   or readiness.
+4. Repair the generic source on healthy supply. Preserve authorization,
+   isolation, credentials and installed refusals. Keep one supported path
+   without fallbacks, caller-selected executables, ambient `PATH` selection
+   or Product-specific compatibility branches.
+5. Rebuild and converge through the approved release procedure. Verify the
+   actual operation and report its result. Status, documentation, package
+   availability and fixtures alone cannot establish useful work. Reuse
+   unrelated healthy supply after its ordinary inexpensive identity checks.
 
 ## Verification
 

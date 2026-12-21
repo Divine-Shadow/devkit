@@ -2,8 +2,10 @@
 
 Authorized agents have broad control inside their accepted disposable sandbox.
 Preserve worktree, sibling and host containment, deny-by-default egress, guarded
-credential/provider access, protected conversation history and goals, accepted
-source/results, secrets, customer data and active external transactions.
+credential and provider access, secrets, customer data, unrelated users and
+accepted history, source and results. Protect durable records in Beads.
+Maintain independent custody of all external effects, including partial or
+uncertain transactions, through disposition.
 Applicable correctness, independent review, CI and publication obligations remain.
 
 Ordinary native execution consumes the locked Devkit package and explicit
