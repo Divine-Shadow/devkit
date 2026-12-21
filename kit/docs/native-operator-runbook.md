@@ -382,14 +382,20 @@ uses source defaults.selected_agents when present; defaults.agents remains the
 contiguous prefix capacity for existing lifecycle/reset operations. A sparse
 selection does not prepare its numeric holes or write the shared manifest.
 
-Selected construction requires absent lane, home, state and lane-Git roots.
-It atomically claims only those roots under existing reset coordination, uses
-normal source-owned Git/SSH and auth/config supply, and never imports a retained
-history projection or legacy context. On partial failure, have Environment
-withdraw and replace the allocation immediately from accepted source, even on
-the same package, before diagnosis, reproduction or repair. Never wait for
-the previous holder or salvage. Reproduce only with separate authorization
-on fresh isolated supply. Environment owns disposition of any remaining roots.
+Selected fresh construction validates the source-selected home and claims
+the absent lane, state and lane-Git roots individually under reset coordination.
+Fresh managed auth also requires an absent home. Otherwise the exact validated
+native home may already exist. Never reuse partial or unfamiliar roots.
+Construction uses normal source-owned Git/SSH and auth/config supply. It refuses
+a retained history projection or an existing or inaccessible app-server socket
+and imports no legacy context. A collision can leave partial effects. Managed
+resume validates an already recorded generation separately.
+
+On partial failure, have Environment withdraw and replace the allocation
+immediately from accepted source, even on the same package, before diagnosis,
+reproduction or repair. Never wait for the previous holder or salvage.
+Reproduce only with separate authorization on fresh isolated supply.
+Environment owns disposition of any remaining roots.
 Maintain independent custody of all effects, including partial and uncertain
 effects, through settlement. Never repeat an uncertain effect, retry occupied
 roots as fresh or bypass an installed refusal. Construction confers no
