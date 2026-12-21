@@ -201,13 +201,19 @@ Correct ordinary implementation failures in place on healthy supply. Leave
 unknown occupants untouched for Environment.
 
 For failed or degraded disposable supply, including partial construction, have
-Environment withdraw and replace it immediately from accepted source, even on
-the same package. Replace before diagnosis, reproduction or repair. Protect
-durable records in Beads. Never attempt to preserve unpassed work, including
-by copying or snapshotting a workspace. Never wait for the previous holder or
-salvage. Reproduce only with separate authorization on fresh isolated supply.
-Maintain independent custody of all effects, including partial and uncertain
-effects, through disposition. Never repeat an uncertain effect.
+Environment immediately withdraw the allocation and start replacement from
+accepted source, even on the same package. Never wait for diagnosis, salvage
+or the previous holder.
+
+In parallel, the supplier diagnoses from permitted evidence and corrects
+generic defects on healthy supply, even if replacement is blocked. Never
+repair or reactivate the failed allocation, even to collect evidence.
+Reproduce only with separate authorization on fresh isolated supply.
+
+Protect durable records in Beads. Never attempt to preserve unpassed work,
+including by copying or snapshotting a workspace. Maintain independent custody
+of all effects through settlement, including partial and uncertain effects.
+Never repeat an uncertain effect.
 
 Broker:
 
@@ -391,15 +397,23 @@ a retained history projection or an existing or inaccessible app-server socket
 and imports no legacy context. A collision can leave partial effects. Managed
 resume validates an already recorded generation separately.
 
-On partial failure, have Environment withdraw and replace the allocation
-immediately from accepted source, even on the same package, before diagnosis,
-reproduction or repair. Never wait for the previous holder or salvage.
+On partial failure, have Environment immediately withdraw the allocation and
+start replacement from accepted source, even on the same package. Never wait
+for diagnosis, salvage or the previous holder.
+
+In parallel, the supplier diagnoses from permitted evidence and corrects
+generic defects on healthy supply, even if replacement is blocked. Never
+repair or reactivate the failed allocation, even to collect evidence.
 Reproduce only with separate authorization on fresh isolated supply.
-Environment owns disposition of any remaining roots.
-Maintain independent custody of all effects, including partial and uncertain
-effects, through settlement. Never repeat an uncertain effect, retry occupied
-roots as fresh or bypass an installed refusal. Construction confers no
-additional authority.
+
+Protect durable records in Beads. Never attempt to preserve unpassed work,
+including by copying or snapshotting a workspace. Maintain independent custody
+of all effects through settlement, including partial and uncertain effects.
+Never repeat an uncertain effect.
+
+Environment owns disposition of remaining roots. Never retry occupied roots as
+fresh or bypass an installed refusal. Construction confers no additional
+authority.
 
 The private `selected-preparation.json` completion binds the created root
 identities for ordinary same-target reconnection on healthy supply. CLI output

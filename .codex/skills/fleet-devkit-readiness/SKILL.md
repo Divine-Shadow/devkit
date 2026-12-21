@@ -24,14 +24,17 @@ source of the runtime that launches it.
 1. Distinguish a lost client from failed supply. Reconnect normally to a known
    healthy assignment. Correct implementation failures in place on healthy
    supply. Leave unknown occupants untouched for Environment.
-2. For failed or degraded disposable supply, including partial construction,
-   have Environment withdraw and replace the allocation immediately from
-   accepted source, even on the same package. Replace before investigation,
-   reproduction or repair. Protect durable records in Beads. Never attempt to
-   preserve unpassed work, including by copying or snapshotting a workspace.
-   Never wait for a predecessor or salvage. Maintain independent custody of
-   all effects, including partial and uncertain effects, through disposition.
-   Never repeat an uncertain effect.
+2. For failed or degraded disposable supply, including partial
+   construction, have Environment immediately withdraw the allocation and
+   start replacement from accepted source, even on the same package. Never
+   wait for diagnosis, salvage or the previous holder. In parallel, the
+   supplier diagnoses from permitted evidence and corrects generic defects on
+   healthy supply, even if replacement is blocked. Never repair or reactivate
+   the failed allocation, even to collect evidence. Protect durable records in
+   Beads. Never attempt to preserve unpassed work, including by copying or
+   snapshotting a workspace. Maintain independent custody of all effects
+   through settlement, including partial and uncertain effects. Never repeat
+   an uncertain effect.
 3. When separately authorized, reproduce on fresh isolated supply through
    `kit/scripts/devkit`, which must exec the packaged `kit/bin/devctl`. Locate
    the first failure in immutable executable selection, Git, SSH, proxy,

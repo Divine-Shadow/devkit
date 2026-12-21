@@ -19,10 +19,19 @@ git clone git@github.com:Divine-Shadow/ouroboros-ide.git "$workspace/agent-workt
 This is the existing native entry. The explicit host root selects mutable
 geometry; runtime authority remains the immutable package. Worktrees and
 state default to agent-worktrees and .devkit/native-agents beneath that root.
-Have Environment replace failed disposable supply immediately from accepted
-source before investigation or repair. Never attempt to preserve unpassed
-work, including by copying or snapshotting a workspace. Never delay replacement
-for local history.
+Have Environment immediately withdraw failed disposable supply and start
+replacement from accepted source, even on the same package. Never wait for
+diagnosis, salvage or the previous holder.
+
+In parallel, the supplier diagnoses from permitted evidence and corrects
+generic defects on healthy supply, even if replacement is blocked. Never
+repair or reactivate the failed allocation, even to collect evidence.
+Reproduce only with separate authorization on fresh isolated supply.
+
+Protect durable records in Beads. Never attempt to preserve unpassed work,
+including by copying or snapshotting a workspace. Maintain independent custody
+of all effects through settlement, including partial and uncertain effects.
+Never repeat an uncertain effect.
 
 The sandbox uses bubblewrap, isolated worktree/home mounts, a read-only Nix
 store, excluded Windows mounts, and a separate network namespace. Network
