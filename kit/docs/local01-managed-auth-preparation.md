@@ -119,13 +119,22 @@ the declared prefix or admits a numeric hole. This sparse extension additionally
 requires the normal immutable source-selected Local01 managed plan. Prefix reset
 behavior and other profiles retain their existing contract.
 
-That is a separate owning disposition, not an automatic retry or shell cleanup.
-It retains exact source/projection/workspace checks, selected process custody,
-no-follow Git/reset geometry, protected roots, and the ordinary pre-stop history
-preflight and post-stop cold capture before any reset mutation. Persistent Codex
-HOME/history are retained. The shared prefix manifest is neither created, expanded
-nor rewritten for a separately selected allocation; the shared broker is acquired
-only through its unchanged complete-policy guard.
+The owner selects this disposition separately. Never retry automatically or
+clean up through the shell. The reset enforces the exact source, projection
+and workspace checks, selected process custody, no-follow Git/reset geometry
+and protected roots. It checks history references before stopping the selected
+processes. It checks that the slot is idle after the stop and again after
+history custody, before applying the reset plan.
+
+The selected host paths determine history custody. For the exact persistent
+`dev-all` home, the package verifies the slot state, validates the home and
+rechecks history references. A failed check blocks reset. On success the home
+stays in place without a cold copy. Other applicable layouts use package-owned
+cold capture. Protect durable records in Beads. Never capture manually or
+attempt to preserve unpassed work.
+
+Separate selection leaves the shared prefix manifest untouched. The shared
+broker remains subject to its complete-policy guard.
 
 Only after the real selected reset, exact Git reconstruction and normal managed
 home preparation succeed under the existing lifecycle lock does this producer
@@ -138,5 +147,5 @@ report that same fully recorded pending generation through its existing verifier
 
 This source interface is not permission to reset an installed allocation. The
 Environment constructor must expose and qualify the exact ordinary reset entry
-and actual source-selected roots; the original failure and cold-history custody
+and actual source-selected roots. The original failure and history custody
 retain their own outcomes. No reset or prepare replay is performed by source work.
